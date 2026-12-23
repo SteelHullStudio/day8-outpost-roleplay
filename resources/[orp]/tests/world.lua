@@ -306,6 +306,57 @@ function World.new(root, names, opts)
     end
     W.guarded = guarded
 
+    -- the meter (tests/budget.lua): what each resource's code costs while W.meter is a table, else nothing. Time and
+    -- garbage count for the resource whose code runs (a call into another resource counts for that one).
+    local meterStack = {}
+    local function meterAdd(rname, key, n)
+        local m = W.meter
+        if not m or not rname then return end
+        local t = m[rname]
+        if not t then t = {} m[rname] = t end
+        t[key] = (t[key] or 0) + (n or 1)
+    end
+    W.meterAdd = meterAdd
+    local function meterEnter(rname)
+        if not W.meter then return false end
+        local c, g = os.clock(), collectgarbage('count')
+        local top = meterStack[#meterStack]
+        if top then meterAdd(top.name, 'cpu', c - top.c) meterAdd(top.name, 'kb', g - top.g) end
+        meterStack[#meterStack + 1] = { name = rname, c = c, g = g }
+        return true
+    end
+    local function meterLeave()
+        local top = table.remove(meterStack)
+        if not top then return end
+        local c, g = os.clock(), collectgarbage('count')
+        meterAdd(top.name, 'cpu', c - top.c) meterAdd(top.name, 'kb', g - top.g)
+        local below = meterStack[#meterStack]
+        if below then below.c, below.g = c, g end
+    end
+    W.meterEnter, W.meterLeave = meterEnter, meterLeave
+    local function same(a, b)
+        if type(a) ~= type(b) then return false end
+        if type(a) ~= 'table' then return a == b end
+        for k, v in pairs(a) do if not same(v, b[k]) then return false end end
+        for k in pairs(b) do if a[k] == nil then return false end end
+        return true
+    end
+    -- a write to the database; one that leaves the value as it was counts as unchanged
+    local function meterWrite(rname, old, new, key)
+        if not W.meter then return end
+        meterAdd(rname, 'dbWrite')
+        local unchanged = same(old, new)
+        if unchanged then meterAdd(rname, 'dbSame') end
+        local w = W.meter.writes
+        if not w then w = {} W.meter.writes = w end
+        local k = rname .. ' ' .. tostring(key):gsub('%d%d%d%d%d+[#%d]*', '<id>'):gsub('555%-%d%d%d%d', '<number>') .. (unchanged and ' (unchanged)' or '')
+        w[k] = (w[k] or 0) + 1
+    end
+    local function argBytes(args)
+        local ok, text = pcall(json.encode, { unpack(args, 1, args.n) })
+        return ok and #text or 0
+    end
+
     function W.run(ms)
         local target = W.now + (tonumber(ms) or 0)
         while true do
@@ -316,7 +367,12 @@ function World.new(root, names, opts)
             if not best then break end
             table.remove(W.queue, bi)
             if best.at > W.now then W.now = best.at end
-            if not best.cancelled and (not best.owner or best.owner.running) then guarded(best.what or 'timer', best.fn) end
+            if not best.cancelled and (not best.owner or best.owner.running) then
+                local metered = best.owner and meterEnter(best.owner.name)
+                if metered then meterAdd(best.owner.name, 'wake') end
+                guarded(best.what or 'timer', best.fn)
+                if metered then meterLeave() end
+            end
         end
         W.now = target
     end
@@ -365,7 +421,9 @@ function World.new(root, names, opts)
             local a = copyAll(eventCopy, args)
             local prev = r.env.source
             if src then r.env.source = src end
+            local metered = meterEnter(r.name)
             local ok, res = guarded(r.name .. ' ' .. name, fn, unpack(a, 1, a.n))
+            if metered then meterLeave() end
             if src then r.env.source = prev end
             if ok and res == true then cancelled = true end
         end
@@ -502,31 +560,44 @@ function World.new(root, names, opts)
         env.GetConvar = function(k, d) local v = W.convars[k] if v == nil then return d or '' end return tostring(v) end
         env.GetGameTimer = function() return W.now end
 
-        env.GetResourceKvp = function(k) return storeCopy(kv()[k]) end
-        env.SetResourceKvp = function(k, v) kv()[k] = stored(v, 'SetResourceKvp') end
-        env.DeleteResourceKvp = function(k) kv()[k] = nil end
+        env.GetResourceKvp = function(k) meterAdd(name, 'dbRead') return storeCopy(kv()[k]) end
+        env.SetResourceKvp = function(k, v) local old = kv()[k] kv()[k] = stored(v, 'SetResourceKvp') meterWrite(name, old, kv()[k], k) end
+        env.DeleteResourceKvp = function(k) local old = kv()[k] kv()[k] = nil meterWrite(name, old, nil, k) end
         env.UpdateResourceKvp = function(k, fn)
-            local nv = fn(storeCopy(kv()[k]))
+            local old = kv()[k]
+            local nv = fn(storeCopy(old))
             kv()[k] = stored(nv, 'UpdateResourceKvp')
+            meterAdd(name, 'dbRead')
+            meterWrite(name, old, kv()[k], k)
             return storeCopy(kv()[k])
         end
         env.GetResourceKvpKeys = function(prefix)
+            meterAdd(name, 'dbRead')
             local t = {}
             for k in pairs(kv()) do if not prefix or k:sub(1, #prefix) == prefix then t[#t + 1] = k end end
             table.sort(t)
             return t
         end
 
-        env.GetPlayerData = function(p, k) local id = playerId(p, 'GetPlayerData') return storeCopy(pd(id)[k]) end
-        env.SetPlayerData = function(p, k, v) local id = playerId(p, 'SetPlayerData') pd(id)[k] = stored(v, 'SetPlayerData') end
-        env.DeletePlayerData = function(p, k) local id = playerId(p, 'DeletePlayerData') pd(id)[k] = nil end
+        env.GetPlayerData = function(p, k) local id = playerId(p, 'GetPlayerData') meterAdd(name, 'dbRead') return storeCopy(pd(id)[k]) end
+        env.SetPlayerData = function(p, k, v)
+            local id = playerId(p, 'SetPlayerData')
+            local old = pd(id)[k]
+            pd(id)[k] = stored(v, 'SetPlayerData')
+            meterWrite(name, old, pd(id)[k], 'player ' .. tostring(k))
+        end
+        env.DeletePlayerData = function(p, k) local id = playerId(p, 'DeletePlayerData') local old = pd(id)[k] pd(id)[k] = nil meterWrite(name, old, nil, 'player ' .. tostring(k)) end
         env.UpdatePlayerData = function(p, k, fn)
             local id = playerId(p, 'UpdatePlayerData')
             local t = pd(id)
-            t[k] = stored(fn(storeCopy(t[k])), 'UpdatePlayerData')
+            local old = t[k]
+            t[k] = stored(fn(storeCopy(old)), 'UpdatePlayerData')
+            meterAdd(name, 'dbRead')
+            meterWrite(name, old, t[k], 'player ' .. tostring(k))
             return storeCopy(t[k])
         end
         env.GetPlayerDataKeys = function(p, prefix)
+            meterAdd(name, 'dbRead')
             local id = playerId(p, 'GetPlayerDataKeys')
             local t = {}
             for k in pairs(pd(id)) do if not prefix or k:sub(1, #prefix) == prefix then t[#t + 1] = k end end
@@ -635,11 +706,23 @@ function World.new(root, names, opts)
         end
         env.TriggerEvent = function(ev, ...)
             if CORE_EVENTS[ev] then error(("'%s' is a core event and cannot be triggered by resources"):format(ev), 2) end
+            meterAdd(name, 'local')
             return W.emit(ev, ...)
         end
         env.TriggerClientEvent = function(ev, src, ...)
             if type(ev) ~= 'string' or #ev == 0 or #ev > 100 then error('TriggerClientEvent: the event name must be 1 to 100 characters', 2) end
             local args = copyAll(eventCopy, pack(...))
+            if W.meter then
+                local bytes, n = argBytes(args), 0
+                if src == -1 then for _ in pairs(W.players) do n = n + 1 end else n = W.players[src] and 1 or 0 end
+                meterAdd(name, src == -1 and 'toAll' or 'toOne')
+                meterAdd(name, 'sentBytes', bytes * n)
+                meterAdd(name, 'sent', n)
+                local ev2 = W.meter.events
+                if not ev2 then ev2 = {} W.meter.events = ev2 end
+                local key = name .. ' ' .. ev .. (src == -1 and ' (to all)' or '')
+                ev2[key] = (ev2[key] or 0) + n
+            end
             if src == -1 then
                 for s in pairs(W.players) do W.toClient(s, ev, args) end
             else
@@ -786,6 +869,16 @@ function World.new(root, names, opts)
         env.GetPlayerBuffs = function(src) return W.players[src] and {} or nil end
         env.GetGameBuffs = function() return {} end
 
+        -- Day8's vector3 (x, y, z): a table with x, y and z
+        env.vector3 = function(x, y, z) return { x = tonumber(x) or 0, y = tonumber(y) or 0, z = tonumber(z) or 0 } end
+
+        -- trains: this town has none (d8-rails is not part of it)
+        env.GetTrains = function() return {} end
+        env.GetTrain = function() return nil end
+        env.GetTrainCarPosition = function() return nil end
+        env.FindTrack = function() return nil end   -- and no track
+        for _, n in ipairs({ 'SetTrainControl', 'SetTrainCargo', 'RerailTrain' }) do env[n] = function() return false, 'no such train' end end
+
         -- voice, as docs/VOICE.md of Day8Core says: channels of 1-32 letters, digits, spaces and . _ : -, at most 16 per
         -- player, only while voice is on; what a resource set is undone when it stops (see W.stop)
         if W.voice then
@@ -848,7 +941,16 @@ function World.new(root, names, opts)
                         local fn = t.exports[fname]
                         if not fn then error(("resource '%s' has no export '%s'"):format(target, tostring(fname)), 2) end
                         local a = copyAll(exportCopy, args, first)
-                        local res = pack(fn(unpack(a, 1, a.n)))
+                        local res
+                        if meterEnter(target) then
+                            meterAdd(target, 'exportIn')
+                            res = pack(pcall(fn, unpack(a, 1, a.n)))
+                            meterLeave()
+                            if not res[1] then error(res[2], 0) end
+                            res = pack(unpack(res, 2, res.n))
+                        else
+                            res = pack(fn(unpack(a, 1, a.n)))
+                        end
                         local out = copyAll(exportCopy, res)
                         return unpack(out, 1, out.n)
                     end
@@ -869,6 +971,38 @@ function World.new(root, names, opts)
         end
         table.sort(files)
         return files
+    end
+
+    -- the server files of a resource in the order its resource.lua lists them (shared, then server; 'dir/*.lua' is
+    -- that folder in name order), as Day8 loads them; without lists, shared/ and then server/ in name order
+    local function serverFiles(dir)
+        local m = {}
+        local f = loadfile(dir .. '/resource.lua')
+        if f then
+            setfenv(f, setmetatable({}, { __index = function(_, k) return function(v) m[k] = v return function() end end end }))
+            pcall(f)
+        end
+        local function expand(list, out)
+            if type(list) == 'string' then list = { list } end
+            for _, entry in ipairs(type(list) == 'table' and list or {}) do
+                local folder = entry:match('^(.-)/%*%.lua$')
+                if folder then
+                    for _, x in ipairs(listFiles(dir .. '/' .. folder)) do out[#out + 1] = x end
+                else
+                    out[#out + 1] = dir .. '/' .. entry
+                end
+            end
+        end
+        local out = {}
+        expand(m.shared_scripts or m.shared_script, out)
+        local nShared = #out
+        expand(m.server_scripts or m.server_script, out)
+        if #out == nShared then
+            out = {}
+            for _, x in ipairs(listFiles(dir .. '/shared')) do out[#out + 1] = x end
+            for _, x in ipairs(listFiles(dir .. '/server')) do out[#out + 1] = x end
+        end
+        return out
     end
 
     local function newEnv(r)
@@ -924,8 +1058,7 @@ function World.new(root, names, opts)
         if W.chunks[rname] then
             chunks[1] = assert(loadstring(W.chunks[rname].server, '=' .. rname))
         else
-            for _, f in ipairs(listFiles(r.dir .. '/shared')) do chunks[#chunks + 1] = assert(loadfile(f)) end
-            for _, f in ipairs(listFiles(r.dir .. '/server')) do chunks[#chunks + 1] = assert(loadfile(f)) end
+            for _, f in ipairs(serverFiles(r.dir)) do chunks[#chunks + 1] = assert(loadfile(f)) end
         end
         for _, ch in ipairs(chunks) do
             setfenv(ch, r.env)
