@@ -313,6 +313,7 @@
   function onMessage(m) {
     if (!m || typeof m !== 'object') return;
     if (m.type === 'day8:location') { location(m.location); return; }
+    if (m.type === 'day8:stats') { stats(m.stats); return; }
     switch (m.action) {
       case 'config': config(m); break;
       case 'hud': update(m); show.money = true; layout(); break;

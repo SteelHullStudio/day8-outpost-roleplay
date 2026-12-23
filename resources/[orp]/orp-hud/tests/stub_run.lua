@@ -23,7 +23,7 @@ local function newClient(opts)
     S.RegisterNUICallback = function(name, fn) C.callbacks = C.callbacks or {}; C.callbacks[name] = fn end
     C.now = 100000
     S.GetGameTimer = function() return C.now end
-    if opts.day8 then S.SetNuiLocation = function(on) C.location = on end end
+    if opts.day8 then S.SetNuiLocation = function(on) C.location = on end; S.SetNuiStats = function(on) C.stats = on end end
     S.CreateThread = function() end
     S.Wait = function() end
     S.IsNuiFocused = function() return false end
@@ -139,9 +139,9 @@ end
 --    walks, and a buff with an end goes to the page once, with what is left at that moment
 do
     local C = newClient({ day8 = true })
-    check(C.events.playerLocationChanged == nil and C.events.buffsChanged == nil and C.events.buffListChanged ~= nil, 'new Day8: no location event, no event every second')
+    check(C.events.playerLocationChanged == nil and C.events.playerStatsChanged == nil and C.events.buffsChanged == nil and C.events.buffListChanged ~= nil, 'new Day8: no location event, no event every second')
     C.callbacks.ready({}, function() end)
-    check(C.location == true, 'new Day8: the page has the location from the moment it is ready')
+    check(C.location == true and C.stats == true, 'new Day8: the page has the location and the stats from the moment it is ready')
     local b = { name = 'buffRadiation01', label = 'Radiation', kind = 'other', game = true, secondsLeft = 290 }
     C.fire('buffListChanged', { b })
     local e = find(C.list(), 'buffRadiation01')
@@ -167,7 +167,8 @@ end
 do
     local C = newClient()
     C.fire('playerLocationChanged', { heading = 90 })
-    check(C.count('location') == 1 and C.events.buffListChanged == nil, 'older Day8: the script passes the location on')
+    C.fire('playerStatsChanged', { health = 90 })
+    check(C.count('location') == 1 and C.count('stats') == 1 and C.events.buffListChanged == nil, 'older Day8: the script passes the location and the stats on')
 end
 
 print(('%d passed, %d failed'):format(passes, failures))

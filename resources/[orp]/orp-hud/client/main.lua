@@ -68,9 +68,13 @@ local function sendConfig()
     applyShown()
 end
 
-AddEventHandler('playerStatsChanged', function(s)
+-- The bars: Day8 gives the page the stats itself (SetNuiStats, asked for when the page is ready). A player who runs
+-- loses stamina all the time, and no script runs for that. An older Day8 has only the event.
+local setNuiStats = rawget(_G, 'SetNuiStats')
+
+if not setNuiStats then AddEventHandler('playerStatsChanged', function(s)
     SendNUIMessage({ action = 'stats', stats = s })
-end)
+end) end
 
 -- The compass. Day8 gives the page the location itself (SetNuiLocation, asked for when the page is ready): no script
 -- runs for it while a player walks. An older Day8 has only the event. buffListChanged came in the same version.
@@ -215,6 +219,7 @@ RegisterNUICallback('ready', function(_, cb)
     cb({ ok = true })
     sendConfig()
     if setNuiLocation then setNuiLocation(true) end
+    if setNuiStats then setNuiStats(true) end
     if #gameConditions > 0 then sendConditions() end
     TriggerEvent('orp-hud:ready')
     TriggerServerEvent('orp-hud:ready')
