@@ -116,5 +116,64 @@ do
     check(count() == 3, 'conditions: after that, only orp-hud\'s count counts')
 end
 
+-- 5. the page gets a tick only when the map changes: standing still costs no redraws (the page redraws everything for
+--    each tick), walking, turning, a door in the terrain and another player nearby still reach it
+do
+    local C = { nui = {}, events = {}, nuiCb = {} }
+    local S = base()
+    local co
+    S.SendNUIMessage = function(m) C.nui[#C.nui + 1] = deepcopy(m) end
+    S.TriggerServerEvent = function() end
+    S.AddEventHandler = function(name, fn) C.events[name] = C.events[name] or {}; table.insert(C.events[name], fn) end
+    S.RegisterNetEvent = function() end
+    S.RegisterCommand = function() end
+    S.RegisterKeyMapping = function() end
+    S.RegisterNUICallback = function(name, fn) C.nuiCb[name] = fn end
+    S.IsNuiFocused = function() return false end
+    S.GetCurrentResourceName = function() return 'orp-minimap' end
+    S.exports = setmetatable({}, { __call = function() end })
+    S.CreateThread = function(fn) co = coroutine.create(fn) end
+    S.Wait = function(ms) coroutine.yield(ms) end
+    local pos, heading = { x = 10.2, y = 50, z = 20.7 }, 90
+    local scanNow = { cx = 10, cy = 50, cz = 20, radius = 1, size = 3, levels = { { 1, 0, 1, 0, 1, 0, 1, 1, 1 } }, entities = {} }
+    S.PlayerPedId = function() return 7 end
+    S.GetEntityCoords = function() return { x = pos.x, y = pos.y, z = pos.z } end
+    S.GetEntityHeading = function() return heading end
+    S.GetRadarVoxels = function() return deepcopy(scanNow) end
+    local f = assert(loadfile(dir .. '/client/main.lua'))
+    setfenv(f, S); f()
+    for _, fn in ipairs(C.events['orp:characterReady'] or {}) do fn() end
+    coroutine.resume(co)   -- the wait before the first tick
+    local function ticks(n, each)
+        local before = #C.nui
+        for _ = 1, n do
+            if each then each() end
+            coroutine.resume(co)
+        end
+        local sent, withTerrain = 0, 0
+        for i = before + 1, #C.nui do
+            if C.nui[i].action == 'tick' then sent = sent + 1 if C.nui[i].voxels then withTerrain = withTerrain + 1 end end
+        end
+        return sent, withTerrain
+    end
+    local sent, terrain = ticks(25)
+    check(sent == 1 and terrain == 1, 'minimap: standing still for five seconds, one tick with the terrain, then nothing (' .. sent .. ')')
+    sent = ticks(10, function() pos.x = pos.x + 0.4 end)
+    check(sent == 10, 'minimap: walking, every tick reaches the page')
+    sent = ticks(5, function() heading = heading + 3 end)
+    check(sent == 5, 'minimap: turning on the spot, every tick reaches the page')
+    sent = ticks(5)
+    check(sent == 0, 'minimap: still again, nothing')
+    scanNow.levels[1][2] = 2
+    sent, terrain = ticks(2)
+    check(sent == 1 and terrain == 1, 'minimap: a door closes in the terrain, the next scan reaches the page')
+    scanNow.entities = { { x = 12, z = 22, isPlayer = true } }
+    sent, terrain = ticks(2)
+    check(sent == 1 and terrain == 1, 'minimap: another player walks up, the dot reaches the page')
+    C.nuiCb.ready({}, function() end)
+    sent, terrain = ticks(2)
+    check(sent == 1 and terrain == 1, 'minimap: the page loaded again, it gets everything again')
+end
+
 print(('%d passed, %d failed'):format(passes, failures))
 os.exit(failures == 0 and 0 or 1)
