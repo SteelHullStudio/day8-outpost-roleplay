@@ -68,11 +68,19 @@ local function sendConfig()
     applyShown()
 end
 
-AddEventHandler('playerStatsChanged', function(s)
-    SendNUIMessage({ action = 'stats', stats = s })
-end)
+-- The bars: Day8 gives the page the stats itself (SetNuiStats, asked for when the page is ready). A player who runs
+-- loses stamina all the time, and no script runs for that. An older Day8 has only the event.
+local setNuiStats = rawget(_G, 'SetNuiStats')
 
-AddEventHandler('playerLocationChanged', function(l)
+if not setNuiStats then AddEventHandler('playerStatsChanged', function(s)
+    SendNUIMessage({ action = 'stats', stats = s })
+end) end
+
+-- The compass. Day8 gives the page the location itself (SetNuiLocation, asked for when the page is ready): no script
+-- runs for it while a player walks. An older Day8 has only the event. buffListChanged came in the same version.
+local setNuiLocation = rawget(_G, 'SetNuiLocation')
+
+if not setNuiLocation then AddEventHandler('playerLocationChanged', function(l)
     if type(l) == 'table' then
         local pedFn, coordFn = rawget(_G, 'PlayerPedId'), rawget(_G, 'GetEntityCoords')
         if pedFn and coordFn then
@@ -84,7 +92,7 @@ AddEventHandler('playerLocationChanged', function(l)
         end
     end
     SendNUIMessage({ action = 'location', location = l })
-end)
+end) end
 
 RegisterNetEvent('orp-hud:update', function(data)
     data.action = 'hud'
@@ -109,7 +117,11 @@ local baseConditions, gameConditions = {}, {}
 local function sendConditions()
     local list = {}
     for _, c in ipairs(baseConditions) do list[#list + 1] = c end
-    for _, c in ipairs(gameConditions) do list[#list + 1] = c end
+    for _, c in ipairs(gameConditions) do
+        -- the page counts down from here: what is left now, not what was left when the buff came
+        if c.endsAt then c.left = math.max(0, c.endsAt - GetGameTimer()) / 1000 end
+        list[#list + 1] = c
+    end
     SendNUIMessage({ action = 'conditions', list = list })
     TriggerEvent('orp-hud:conditionsShown', #list)
 end
@@ -177,7 +189,13 @@ local function onBuffs(buffs)
                 name = b.name, label = b.label or b.name, kind = b.kind == 'illness' and 'illness' or 'injury',
                 icon = rule.icon, left = left and left > 0 and math.floor(left) or nil, hurts = hurts, game = true,
             }
-            sig[#sig + 1] = b.name .. ':' .. shownLeft(left)
+            if setNuiLocation and left and left > 0 then
+                local c = list[#list]
+                c.endsAt, c.counts = GetGameTimer() + left * 1000, true
+                sig[#sig + 1] = b.name .. ':' .. math.floor(c.endsAt / 1000)
+            else
+                sig[#sig + 1] = b.name .. ':' .. shownLeft(left)
+            end
             if not announced[b.name] then
                 announced[b.name] = true
                 local help = helpOf(rule, b)
@@ -200,6 +218,9 @@ end
 RegisterNUICallback('ready', function(_, cb)
     cb({ ok = true })
     sendConfig()
+    if setNuiLocation then setNuiLocation(true) end
+    if setNuiStats then setNuiStats(true) end
+    if #gameConditions > 0 then sendConditions() end
     TriggerEvent('orp-hud:ready')
     TriggerServerEvent('orp-hud:ready')
 end)
@@ -208,7 +229,7 @@ applyVanilla()
 
 -- Only while the game's HUD is hidden: otherwise it shows these buffs itself (Day8 checks buffs only while somebody listens).
 if vanillaHidden and Config.GameBuffs ~= false then
-    AddEventHandler('buffsChanged', onBuffs)
+    AddEventHandler(setNuiLocation and 'buffListChanged' or 'buffsChanged', onBuffs)
     local get = rawget(_G, 'GetPlayerBuffs')
     if get then
         local ok, list = pcall(get)

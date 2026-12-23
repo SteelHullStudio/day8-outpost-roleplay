@@ -1,4 +1,6 @@
 local isOpen = false
+-- Day8 gives the page the stats itself while the inventory is open; an older Day8 has only the event
+local setNuiStats = rawget(_G, 'SetNuiStats')
 local activeStash = nil
 local infoCache = {}
 local loot = nil          -- the open container while the ORP loot window shows: { target, label, kind }
@@ -184,6 +186,7 @@ local function openInventory(stash)
     pushInventory()
     -- the page closes on the same key as the game (while it has the keyboard, the game does not see the key)
     SendNUIMessage({ action = 'open', key = Config.Key or 'TAB' })
+    if setNuiStats then setNuiStats(true) end
     showBelt()
 end
 
@@ -193,6 +196,7 @@ local function closeInventory()
     if activeStash then TriggerServerEvent('orp-inventory:stashClose') end
     activeStash = nil
     SetNuiFocus(false, false)
+    if setNuiStats then setNuiStats(false) end
     hud('toolbelt', not beltActive)
     SendNUIMessage({ action = 'close' })
     showBelt()
@@ -320,9 +324,9 @@ AddEventHandler('itemUsed', function()
     if isOpen then pushInventory() end
 end)
 
-AddEventHandler('playerStatsChanged', function(s)
+if not setNuiStats then AddEventHandler('playerStatsChanged', function(s)
     if isOpen then SendNUIMessage({ action = 'stats', stats = s }) end
-end)
+end) end
 
 local function decorate(stash)
     if type(stash) == 'table' and type(stash.items) == 'table' then

@@ -599,7 +599,7 @@
     const d = e.data || {};
     if (d.action === 'open') { if (d.key) closeKey = keyName(d.key); $('overlay').classList.add('open'); }
     else if (d.action === 'close') { endDrag(); $('overlay').classList.remove('open'); selected = null; hideTip(); hideMenu(); $('search').value = ''; }
-    else if (d.action === 'stats') { if (state) { state.stats = d.stats; renderStats(); } }
+    else if (d.action === 'stats' || d.type === 'day8:stats') { if (state) { state.stats = d.stats; renderStats(); } }
     else if (d.action === 'toolbelt') {
       d.slots = list(d.slots);
       belt = d;

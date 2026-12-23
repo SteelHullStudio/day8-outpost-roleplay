@@ -1,5 +1,5 @@
 name 'orp-inventory'
-version '0.6.7'
+version '0.6.8'
 author 'Steel Hull Studio'
 description 'Custom NUI inventory with weight, drag-and-drop slots, toolbelt bar with ammo, loot window, stashes, drops and player-to-player give'
 game_version '3.5'

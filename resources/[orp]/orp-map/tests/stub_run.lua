@@ -84,5 +84,59 @@ do
         and page:find("e.key.toLowerCase() === 'm'", 1, true) == nil, 'page: closes on Config.Key')
 end
 
+-- 4. the client script: with a Day8 that gives the page the location, nothing runs while a player walks with the map closed
+local function newClient(day8)
+    local C = { nui = {}, events = {}, commands = {}, callbacks = {}, server = {}, notes = 0, pos = { x = 10, y = 60, z = 20 } }
+    local S = { type = type, tonumber = tonumber, tostring = tostring, pairs = pairs, ipairs = ipairs, math = math, rawget = rawget }
+    S._G = S
+    S.Config = { Key = 'M', WaypointReachedDistance = 20 }
+    S.SendNUIMessage = function(m) C.nui[#C.nui + 1] = m end
+    S.SetNuiFocus = function() end
+    S.AddEventHandler = function(name, fn) C.events[name] = fn end
+    S.RegisterNetEvent = S.AddEventHandler
+    S.RegisterCommand = function(name, fn) C.commands[name] = fn end
+    S.RegisterKeyMapping = function() end
+    S.RegisterNUICallback = function(name, fn) C.callbacks[name] = fn end
+    S.TriggerServerEvent = function(name) C.server[#C.server + 1] = name end
+    S.GetCurrentResourceName = function() return 'orp-map' end
+    S.Notify = function() C.notes = C.notes + 1 end
+    S.PlayerPedId = function() return 7 end
+    S.GetEntityCoords = function() return C.pos end
+    S.GetEntityHeading = function() return 45 end
+    S.CreateThread = function(fn) C.threads = (C.threads or 0) + 1; C.thread = coroutine.create(fn); coroutine.resume(C.thread) end
+    S.Wait = function() coroutine.yield() end
+    if day8 then S.SetNuiLocation = function(on) C.location = on end end
+    local f = assert(loadfile(dir .. '/client/main.lua'))
+    setfenv(f, S); f()
+    function C.last(action) for i = #C.nui, 1, -1 do if C.nui[i].action == action then return C.nui[i] end end end
+    return C
+end
+do
+    local C = newClient(true)
+    check(C.events.playerLocationChanged == nil and not C.location and C.thread == nil, 'client: map closed, no waypoint: nothing listens and nothing runs')
+    C.commands['+orp_map']()
+    local open = C.last('open')
+    check(C.location == true and open.loc.pos.x == 10 and open.loc.heading == 45, 'client: open: where you are now, and Day8 keeps the page posted')
+    C.callbacks.close({}, function() end)
+    check(C.location == false and C.last('close') ~= nil, 'client: closed: it stops')
+    C.events['orp-map:waypoint']({ x = 300, z = 20 })
+    C.events['orp-map:waypoint']({ x = 200, z = 20 })
+    check(C.threads == 1 and coroutine.status(C.thread) == 'suspended', 'client: a waypoint: one loop looks, also after another waypoint')
+    C.pos = { x = 185, y = 60, z = 20 }
+    coroutine.resume(C.thread)
+    check(C.server[#C.server] == 'orp-map:clearWaypoint' and C.notes == 1 and C.last('waypoint').waypoint == false, 'client: reached: cleared and told')
+    coroutine.resume(C.thread)
+    check(coroutine.status(C.thread) == 'dead', 'client: no waypoint any more: the loop ends')
+    C.events['orp-map:waypoint']({ x = 900, z = 20 })
+    check(C.threads == 2 and coroutine.status(C.thread) == 'suspended', 'client: the next waypoint starts it again')
+end
+do
+    local C = newClient(false)
+    C.commands['+orp_map']()
+    C.events['orp-map:waypoint']({ x = 12, z = 20 })
+    C.events.playerLocationChanged({ pos = { x = 10, y = 60, z = 20 }, heading = 5 })
+    check(C.last('pos') ~= nil and C.notes == 1 and C.thread == nil, 'client: an older Day8: the event does it, as it was')
+end
+
 print(('%d passed, %d failed'):format(passes, failures))
 os.exit(failures == 0 and 0 or 1)

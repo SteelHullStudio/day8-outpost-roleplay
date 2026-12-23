@@ -501,7 +501,8 @@
       $('me').textContent = 'You: ' + fmtCoord(player.x, player.z);
     } else if (d.action === 'close') {
       wrap.classList.remove('open'); $('tip').style.display = 'none'; select(null);
-    } else if (d.action === 'pos' && d.loc && d.loc.pos) {
+    } else if ((d.action === 'pos' && d.loc && d.loc.pos) || (d.type === 'day8:location' && d.location && d.location.pos)) {
+      if (d.type) d.loc = d.location;
       player = { x: d.loc.pos.x || 0, z: d.loc.pos.z || 0, heading: d.loc.heading || 0 };
       $('me').textContent = 'You: ' + fmtCoord(player.x, player.z);
       showWaypoint(); draw();
