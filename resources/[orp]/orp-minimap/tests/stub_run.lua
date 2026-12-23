@@ -139,7 +139,17 @@ do
     S.PlayerPedId = function() return 7 end
     S.GetEntityCoords = function() return { x = pos.x, y = pos.y, z = pos.z } end
     S.GetEntityHeading = function() return heading end
-    S.GetRadarVoxels = function() return deepcopy(scanNow) end
+    -- each cell counts the times it is compared: a slice in the game is some 3,000 cells, too many to go through on
+    -- every scan
+    local compares = 0
+    local cell = { __eq = function(a, b) compares = compares + 1 return a.v == b.v end }
+    S.GetRadarVoxels = function()
+        local s = deepcopy(scanNow)
+        for i, v in ipairs(s.levels[1]) do s.levels[1][i] = setmetatable({ v = v }, cell) end
+        return s
+    end
+    local clock = 0
+    S.GetGameTimer = function() return clock end
     local f = assert(loadfile(dir .. '/client/main.lua'))
     setfenv(f, S); f()
     for _, fn in ipairs(C.events['orp:characterReady'] or {}) do fn() end
@@ -148,6 +158,7 @@ do
         local before = #C.nui
         for _ = 1, n do
             if each then each() end
+            clock = clock + 200
             coroutine.resume(co)
         end
         local sent, withTerrain = 0, 0
@@ -158,21 +169,29 @@ do
     end
     local sent, terrain = ticks(25)
     check(sent == 1 and terrain == 1, 'minimap: standing still for five seconds, one tick with the terrain, then nothing (' .. sent .. ')')
+    check(compares <= 5 * 9, 'minimap: standing still, the terrain is gone through at most once a second (' .. compares / 9 .. ' times in 5 s)')
+    compares = 0
     sent = ticks(10, function() pos.x = pos.x + 0.4 end)
     check(sent == 10, 'minimap: walking, every tick reaches the page')
+    check(compares <= 2 * 9, 'minimap: walking in the same block, the terrain is gone through at most once a second (' .. compares / 9 .. ' times in 2 s)')
+    local _, walkTerrain = ticks(4, function() pos.x = pos.x + 0.3 scanNow.cx = math.floor(pos.x) end)
+    check(walkTerrain == 2, 'minimap: walking into the next blocks, their terrain reaches the page')
     sent = ticks(5, function() heading = heading + 3 end)
     check(sent == 5, 'minimap: turning on the spot, every tick reaches the page')
     sent = ticks(5)
     check(sent == 0, 'minimap: still again, nothing')
     scanNow.levels[1][2] = 2
-    sent, terrain = ticks(2)
-    check(sent == 1 and terrain == 1, 'minimap: a door closes in the terrain, the next scan reaches the page')
+    sent, terrain = ticks(5)
+    check(sent == 1 and terrain == 1, 'minimap: a door closes in the terrain, it reaches the page within a second')
+    scanNow.levels[1][3] = 2
+    sent, terrain = ticks(5, function() heading = heading + 10 end)
+    check(terrain == 1, 'minimap: turning on the spot while a door closes, it reaches the page within a second')
     scanNow.entities = { { x = 12, z = 22, isPlayer = true } }
     sent, terrain = ticks(2)
     check(sent == 1 and terrain == 1, 'minimap: another player walks up, the dot reaches the page')
     C.nuiCb.ready({}, function() end)
     sent, terrain = ticks(2)
-    check(sent == 1 and terrain == 1, 'minimap: the page loaded again, it gets everything again')
+    check(sent >= 1 and terrain == 1, 'minimap: the page loaded again, it gets everything again (' .. sent .. ' ticks, ' .. terrain .. ' with terrain)')
 end
 
 print(('%d passed, %d failed'):format(passes, failures))

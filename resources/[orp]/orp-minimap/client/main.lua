@@ -52,19 +52,25 @@ local function scan()
     return v
 end
 
--- the same terrain slice the page draws (levels[1]) and the same dots of players and zombies
-local function sameScan(a, b)
-    if type(a) ~= 'table' or type(b) ~= 'table' then return false end
-    if a.cx ~= b.cx or a.cz ~= b.cz or a.size ~= b.size then return false end
-    local la, lb = type(a.levels) == 'table' and a.levels[1], type(b.levels) == 'table' and b.levels[1]
-    if type(la) ~= 'table' or type(lb) ~= 'table' or #la ~= #lb then return la == lb end
-    for i = 1, #la do if la[i] ~= lb[i] then return false end end
+-- the same dots of players and zombies
+local function sameDots(a, b)
     local ea, eb = a.entities or {}, b.entities or {}
     if #ea ~= #eb then return false end
     for i = 1, #ea do
         local x, y = ea[i], eb[i]
         if x.player ~= y.player or math.abs((x.x or 0) - (y.x or 0)) > 0.1 or math.abs((x.z or 0) - (y.z or 0)) > 0.1 then return false end
     end
+    return true
+end
+
+-- the same terrain slice the page draws (levels[1]): the same block in the middle, and cell by cell only when asked,
+-- as that is a loop over some 3,000 cells
+local function sameTerrain(a, b, cellByCell)
+    if a.cx ~= b.cx or a.cy ~= b.cy or a.cz ~= b.cz or a.size ~= b.size then return false end
+    if not cellByCell then return true end
+    local la, lb = type(a.levels) == 'table' and a.levels[1], type(b.levels) == 'table' and b.levels[1]
+    if type(la) ~= 'table' or type(lb) ~= 'table' or #la ~= #lb then return la == lb end
+    for i = 1, #la do if la[i] ~= lb[i] then return false end end
     return true
 end
 
@@ -144,7 +150,7 @@ CreateThread(function()
     Wait(1000)
     sendConfig()
     if not ready then TriggerServerEvent('orp-minimap:ready') end
-    local tick = 0
+    local tick, cellsAt = 0, -1000
     while true do
         Wait(math.max(100, tonumber(Config.RefreshMs) or 200))
         if shown() then
@@ -155,9 +161,21 @@ CreateThread(function()
                 local heading = GetEntityHeading(ped) or 0
                 local moved = not onPage or math.abs(pos.x - onPage.x) > 0.05 or math.abs(pos.z - onPage.z) > 0.05
                     or math.abs(heading - onPage.heading) > 0.5
-                -- terrain every second tick keeps the scan cheap
+                -- terrain every second tick keeps the scan cheap; a new block in the middle or a moved dot is seen at
+                -- once, a door or a block that changes elsewhere within a second
                 local voxels = tick % 2 == 1 and scan() or nil
-                local newTerrain = voxels ~= nil and not sameScan(voxels, onPage and onPage.voxels)
+                local newTerrain = false
+                if voxels then
+                    local had = onPage and onPage.voxels
+                    if type(had) ~= 'table' then
+                        newTerrain = true
+                    else
+                        local now = GetGameTimer()
+                        local cellByCell = now - cellsAt >= 1000
+                        if cellByCell then cellsAt = now end
+                        newTerrain = not sameDots(voxels, had) or not sameTerrain(voxels, had, cellByCell)
+                    end
+                end
                 if moved or newTerrain then
                     local msg = { action = 'tick', x = pos.x, z = pos.z, heading = heading }
                     if newTerrain then msg.voxels = voxels end
