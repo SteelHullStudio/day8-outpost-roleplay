@@ -226,8 +226,9 @@
       currentHeading = ((h % 360) + 360) % 360;
       heading(h);
     }
-    if (Number.isFinite(Number(l.x)) && Number.isFinite(Number(l.z))) {
-      playerPos = { x: Number(l.x), z: Number(l.z) };
+    const at = l.pos && l.x === undefined ? l.pos : l;
+    if (Number.isFinite(Number(at.x)) && Number.isFinite(Number(at.z))) {
+      playerPos = { x: Number(at.x), z: Number(at.z) };
     }
     renderBlips();
     const biome = BIOMES[l.biome] || l.biome || '';
@@ -258,8 +259,25 @@
       return `<div class="condition ${kind}${c.treated ? ' treated' : ''}${hurts}">${icon}<span class="name">${esc(c.label)}${esc(stage)}</span><span class="meta">${esc(meta)}</span></div>`;
     }).join('');
   }
+  /* A game buff comes once, with the seconds it has left (counts): the page does the rest, and touches a line only
+     when its text changes. The timer runs only while a line counts down. */
+  let countTimer = 0;
+  function countDown() {
+    const lines = $('conditions').children;
+    conditionList.forEach((c, i) => {
+      if (!c.until) return;
+      c.left = Math.max(0, (c.until - Date.now()) / 1000);
+      const meta = lines[i] && lines[i].querySelector('.meta');
+      const text = c.treated ? 'treated' : duration(c.left);
+      if (meta && meta.textContent !== text) meta.textContent = text;
+    });
+  }
   function conditions(list) {
     conditionList = Array.isArray(list) ? list : (list && typeof list === 'object' ? Object.values(list) : []);
+    for (const c of conditionList) if (c.counts && Number(c.left) > 0) c.until = Date.now() + Number(c.left) * 1000;
+    const counts = conditionList.some((c) => c.until);
+    if (counts && !countTimer) countTimer = setInterval(countDown, 1000);
+    if (!counts && countTimer) { clearInterval(countTimer); countTimer = 0; }
     fetchIcons(conditionList.map((c) => c.icon));
     renderConditions();
   }
@@ -294,6 +312,7 @@
 
   function onMessage(m) {
     if (!m || typeof m !== 'object') return;
+    if (m.type === 'day8:location') { location(m.location); return; }
     switch (m.action) {
       case 'config': config(m); break;
       case 'hud': update(m); show.money = true; layout(); break;

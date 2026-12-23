@@ -20,7 +20,10 @@ local function newClient(opts)
     S.RegisterNetEvent = function(name, fn) S.AddEventHandler(name, fn) end
     S.RegisterCommand = function() end
     S.RegisterKeyMapping = function() end
-    S.RegisterNUICallback = function() end
+    S.RegisterNUICallback = function(name, fn) C.callbacks = C.callbacks or {}; C.callbacks[name] = fn end
+    C.now = 100000
+    S.GetGameTimer = function() return C.now end
+    if opts.day8 then S.SetNuiLocation = function(on) C.location = on end end
     S.CreateThread = function() end
     S.Wait = function() end
     S.IsNuiFocused = function() return false end
@@ -130,6 +133,41 @@ end
 do
     local C = newClient({ buffs = { { name = 'buffStatusThirsty03', label = 'Dehydrated', kind = 'other', game = true } } })
     check(find(C.list(), 'buffStatusThirsty03') ~= nil, 'ensure: buffs already on are listed at once')
+end
+
+-- 7. a Day8 that gives the page the location and tells buffs only when they come or go: no script runs while a player
+--    walks, and a buff with an end goes to the page once, with what is left at that moment
+do
+    local C = newClient({ day8 = true })
+    check(C.events.playerLocationChanged == nil and C.events.buffsChanged == nil and C.events.buffListChanged ~= nil, 'new Day8: no location event, no event every second')
+    C.callbacks.ready({}, function() end)
+    check(C.location == true, 'new Day8: the page has the location from the moment it is ready')
+    local b = { name = 'buffRadiation01', label = 'Radiation', kind = 'other', game = true, secondsLeft = 290 }
+    C.fire('buffListChanged', { b })
+    local e = find(C.list(), 'buffRadiation01')
+    check(e and e.left == 290 and e.counts == true, 'new Day8: the page gets the seconds left and counts them down')
+    C.now = C.now + 30000
+    C.fire('orp-hud:conditions', { { name = 'bleeding', label = 'Bleeding' } })
+    check(find(C.list(), 'buffRadiation01').left == 260, 'new Day8: half a minute later another list says 260, not 290 again')
+    local n = C.count('conditions')
+    b.secondsLeft = 260
+    C.fire('buffListChanged', { b, { name = 'buffSecret', kind = 'other', hidden = true, game = true } })
+    check(C.count('conditions') == n, 'new Day8: a hidden buff that comes is nothing for the page')
+    b.secondsLeft = 300
+    C.fire('buffListChanged', { b })
+    check(C.count('conditions') == n + 1 and find(C.list(), 'buffRadiation01').left == 300, 'new Day8: renewed: sent again')
+    C.now = C.now + 5000
+    C.callbacks.ready({}, function() end)
+    check(find(C.list(), 'buffRadiation01').left == 295, 'new Day8: a page that loads late hears what is left now')
+    C.fire('buffListChanged', {})
+    check(#C.list() == 1, 'new Day8: gone')
+end
+
+-- 8. an older Day8: as it was
+do
+    local C = newClient()
+    C.fire('playerLocationChanged', { heading = 90 })
+    check(C.count('location') == 1 and C.events.buffListChanged == nil, 'older Day8: the script passes the location on')
 end
 
 print(('%d passed, %d failed'):format(passes, failures))
