@@ -71,5 +71,25 @@ do
     for i = 1, math.min(3, #W.errors) do print('  ' .. W.errors[i]:match('^[^\n]*')) end
 end
 
+-- 2. orp-police: the jail minute touches only who is in jail; their time still runs down and is saved each minute
+do
+    local W, enter = town()
+    local a = enter(1)
+    enter(2)
+    enter(3)
+    W.pdata['orp-police'] = W.pdata['orp-police'] or {}
+    W.pdata['orp-police'][a] = W.pdata['orp-police'][a] or {}
+    W.pdata['orp-police'][a].jail = { remaining = 300, total = 300, reason = 'test', by = 'Officer', t = W.clock() }
+    W.meter = {}
+    W.run(125000)
+    check(writes(W, '^orp%-police player jail.*unchanged') == 0, 'police: no empty jail field is written')
+    local j = W.pdata['orp-police'][a].jail
+    check(j and j.remaining <= 240 and j.remaining >= 180, 'police: the jailed player\'s time runs down and is saved (' .. tostring(j and j.remaining) .. ' s left)')
+    check(writes(W, '^orp%-police player jail') >= 2, 'police: written every minute for the one in jail')
+    W.meter = nil
+    check(#W.errors == 0, 'police: no script errors')
+    for i = 1, math.min(3, #W.errors) do print('  ' .. W.errors[i]:match('^[^\n]*')) end
+end
+
 print(('%d passed, %d failed'):format(passes, failures))
 if failures > 0 then os.exit(1) end

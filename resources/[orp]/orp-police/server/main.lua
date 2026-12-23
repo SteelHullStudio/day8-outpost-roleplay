@@ -262,12 +262,15 @@ end
 local function jailTick()
     for _, p in ipairs(core:GetOnlinePlayers()) do
         local done = false
-        UpdatePlayerData(p.id, 'jail', function(j)
-            if j == nil then return nil end
-            j.remaining = math.max(0, (j.remaining or 0) - 60)
-            done = j.remaining == 0
-            return j
-        end)
+        -- only who is in jail: writing every player's empty jail field each minute changed nothing
+        if getJail(p.id) ~= nil then
+            UpdatePlayerData(p.id, 'jail', function(j)
+                if j == nil then return nil end
+                j.remaining = math.max(0, (j.remaining or 0) - 60)
+                done = j.remaining == 0
+                return j
+            end)
+        end
         if done then release(p.id, 'time served') end
     end
     SetTimeout(60000, jailTick)
