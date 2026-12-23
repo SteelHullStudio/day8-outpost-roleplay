@@ -29,7 +29,7 @@ const box = {
 };
 box.window = box;   // as in a page: what a script puts on window is global
 vm.createContext(box);
-for (const f of ['colors.js', 'app.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'html', f), 'utf8'), box);
+for (const f of ['colors.js', 'blocks.js', 'app.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'html', f), 'utf8'), box);
 const settle = () => new Promise((done) => setImmediate(() => setImmediate(done)));
 const drawsOf = async (blips) => { answer = { blips }; const before = draws; poll(); await settle(); return draws - before; };
 
