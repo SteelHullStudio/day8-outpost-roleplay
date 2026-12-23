@@ -217,6 +217,24 @@ function Client.attach(W, src, root, names)
         end
     end
     for _, r in ipairs(C.list) do dispatch('onClientResourceStart', { n = 2, r.name, false }, false) end
+
+    -- the core's playerLocationChanged: turned 3 degrees, moved 2 m or the in-game minute changed (2.5 s, a 60 minute
+    -- day), at most 10 times a second
+    local lastLoc, lastMinute = nil, nil
+    local function locationTick()
+        local p = W.players[src]
+        if p and p.entityId >= 0 then
+            local h, minute = p.heading or 0, math.floor(W.now / 2500)
+            local moved = not lastLoc or math.sqrt((p.position.x - lastLoc.x) ^ 2 + (p.position.z - lastLoc.z) ^ 2) >= 2
+                or math.abs(h - lastLoc.h) >= 3
+            if moved or minute ~= lastMinute then
+                lastLoc, lastMinute = { x = p.position.x, z = p.position.z, h = h }, minute
+                dispatch('playerLocationChanged', { n = 1, { heading = h, biome = 'pine_forest', hour = 8 + math.floor(minute / 60) % 24, minute = minute % 60 } }, false)
+            end
+        end
+        W.schedule(100, locationTick, 'core location')
+    end
+    W.schedule(100, locationTick, 'core location')
     -- the pages load and say they are ready
     W.schedule(1500, function()
         for _, r in ipairs(C.list) do if r.nui.ready then call(r, 'nui ready', r.nui.ready, {}, function() end) end end

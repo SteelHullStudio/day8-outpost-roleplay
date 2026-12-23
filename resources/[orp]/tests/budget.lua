@@ -77,8 +77,11 @@ local function minute(W, n)
     collectgarbage('collect')
     collectgarbage('stop')
     W.meter = {}
+    local standing = nil
     local step = 0
     for t = 1, 60 do
+        -- player 1 stands for half a minute, then walks and turns (1.5 m and 4 degrees a second, in steps of 0.1 s)
+        if t == 31 then standing = W.meter W.meter = {} end
         if t % 2 == 0 then
             for src = 2, n do   -- player 1 stands still: talking, waiting, looking around
                 local p = W.players[src]
@@ -95,12 +98,31 @@ local function minute(W, n)
         if t == 12 and number2 then W.send(1, 'orp-phone:sms', number2, 'see you at the station') end
         if t == 30 then W.send(1, 'orp-phone:callService', 'police', 'a car is on fire near the station') end
         if t == 40 then W.send(1, 'orp-voice:range') end
-        W.run(1000)
+        if t > 30 then
+            for _ = 1, 10 do
+                local p = W.players[1]
+                if p then
+                    p.heading = ((p.heading or 0) + 0.4) % 360
+                    W.moveTo(1, { x = p.position.x + 0.15, y = p.position.y, z = p.position.z })
+                end
+                W.run(100)
+            end
+        else
+            W.run(1000)
+        end
     end
-    local m = W.meter
+    local walking = W.meter
     W.meter = nil
     collectgarbage('restart')
-    return m, #W.errors - errorsBefore
+    -- the server's numbers over the whole minute; player 1's game in two halves
+    local all = {}
+    for _, m in ipairs({ standing, walking }) do
+        for name, t in pairs(m) do
+            all[name] = all[name] or {}
+            for k, v in pairs(t) do all[name][k] = (all[name][k] or 0) + v end
+        end
+    end
+    return all, #W.errors - errorsBefore, standing, walking
 end
 
 local COLS = {
@@ -149,17 +171,25 @@ local function table_(title, rows, cols, totalName)
     print('')
 end
 
-local function report(n, m, errors, C)
-    local clientRows = {}
+local function clientRowsOf(m, seconds)
+    local rows = {}
     for name, t in pairs(m) do
         local base = type(name) == 'string' and name:match('^(.-) %(client%)$')
-        if base then clientRows[#clientRows + 1] = { name = base, t = t } end
+        if base then
+            local per = {}
+            for k, v in pairs(t) do per[k] = v * 60 / seconds end   -- the columns divide by 60
+            rows[#rows + 1] = { name = base, t = per }
+        end
     end
-    table.sort(clientRows, function(a, b)
+    table.sort(rows, function(a, b)
         local pa, pb = (a.t.page or 0), (b.t.page or 0)
         if pa ~= pb then return pa > pb end
         return (a.t.cpu or 0) > (b.t.cpu or 0)
     end)
+    return rows
+end
+
+local function report(n, m, errors, C, standing, walking)
     local rows, total = {}, {}
     for name, t in pairs(m) do
         if name ~= 'events' and name ~= 'writes' and not name:match(' %(client%)$') then
@@ -194,7 +224,8 @@ local function report(n, m, errors, C)
     print('Database writes a second, most first: ' .. (#ws == 0 and 'none' or ''))
     for i = 1, math.min(12, #ws) do print(('- %s: %.2f'):format(ws[i].k, ws[i].v / 60)) end
     print('')
-    table_(('Player 1\'s game (standing still), per second; simulation:'), clientRows, CLIENT_COLS, 'all')
+    table_('Player 1\'s game, standing still (30 s), per second; simulation:', clientRowsOf(standing, 30), CLIENT_COLS, 'all')
+    table_('Player 1\'s game, walking and turning (30 s), per second; simulation:', clientRowsOf(walking, 30), CLIENT_COLS, 'all')
     local ps = {}
     for k, v in pairs(C.page) do ps[#ps + 1] = { k = k, v = v } end
     table.sort(ps, function(a, b) return a.v > b.v end)
@@ -213,6 +244,6 @@ end
 
 for _, n in ipairs(counts) do
     local W, C = town(n)
-    local m, errors = minute(W, n)
-    report(n, m, errors, C)
+    local m, errors, standing, walking = minute(W, n)
+    report(n, m, errors, C, standing, walking)
 end
