@@ -1,4 +1,5 @@
 local allowed, offered, lastKnown = {}, {}, {}
+local saved = {}   -- lastpos key -> the position last written there (a player standing still is not written again)
 local safeSince = {}
 -- Players standing where they chose to be (not at the join waiting spot): only their position is saved as last location.
 local placed = {}
@@ -62,6 +63,9 @@ local function saveLastPos(source)
     if not validPos(pos) then pos = lastKnown[source] end
     if not validPos(pos) then return end
     lastKnown[source] = { x = pos.x, y = pos.y, z = pos.z }
+    local w = saved[key]
+    if w and math.abs(w.x - pos.x) < 0.25 and math.abs(w.y - pos.y) < 0.25 and math.abs(w.z - pos.z) < 0.25 then return end
+    saved[key] = lastKnown[source]
     SetResourceKvp(key, json.encode(lastKnown[source]))
 end
 
@@ -80,7 +84,10 @@ AddEventHandler('orp:playerUnloaded', function(src, id)
     if type(src) ~= 'number' or not id or not placed[src] or offered[src] or resume[src] then return end
     local p = GetPlayer(src)
     local pos = p and p.position or nil
-    if validPos(pos) then SetResourceKvp('lastpos:' .. tostring(id), json.encode({ x = pos.x, y = pos.y, z = pos.z })) end
+    if validPos(pos) then
+        saved['lastpos:' .. tostring(id)] = { x = pos.x, y = pos.y, z = pos.z }
+        SetResourceKvp('lastpos:' .. tostring(id), json.encode({ x = pos.x, y = pos.y, z = pos.z }))
+    end
     placed[src] = nil
     lastKnown[src] = nil
 end)
