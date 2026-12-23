@@ -210,8 +210,12 @@
     fetch(`https://${GetParentResourceName()}/__day8_blips`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
       .then((r) => r.json())
       .then((d) => {
-        st.blips = Array.isArray(d && d.blips) ? d.blips : [];
+        const list = Array.isArray(d && d.blips) ? d.blips : [];
+        // nothing else draws for a player who stands still: an icon that came, went or moved is drawn from here
+        const changed = JSON.stringify(list) !== JSON.stringify(st.blips);
+        st.blips = list;
         fetchIcons([...new Set(st.blips.map((b) => b.icon).filter(Boolean))]);
+        if (changed && st.shown) draw();
       })
       .catch(() => {});
   }

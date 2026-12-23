@@ -81,11 +81,11 @@ end)
 -- A character switch (orp-core unloads the old character): keep where it stood under its own id, and save nothing for
 -- the new character until it has spawned somewhere of its own choosing.
 AddEventHandler('orp:playerUnloaded', function(src, id)
+    if id then saved['lastpos:' .. tostring(id)] = nil end   -- whoever left keeps no place in this list
     if type(src) ~= 'number' or not id or not placed[src] or offered[src] or resume[src] then return end
     local p = GetPlayer(src)
     local pos = p and p.position or nil
     if validPos(pos) then
-        saved['lastpos:' .. tostring(id)] = { x = pos.x, y = pos.y, z = pos.z }
         SetResourceKvp('lastpos:' .. tostring(id), json.encode({ x = pos.x, y = pos.y, z = pos.z }))
     end
     placed[src] = nil
