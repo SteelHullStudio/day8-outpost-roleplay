@@ -113,6 +113,26 @@ function Client.attach(W, src, root, names)
         end
         env.GetEntityHeading = function(e) local p = W.players[src] return p and e == p.entityId and (p.heading or 0) or nil end
         env.vector3 = function(x, y, z) return { x = x, y = y, z = z } end
+        -- the core's radar scan: a slice of (2 r + 1)^2 cells around the player's block (made up, but the same for the
+        -- same block) and the other players within r as dots
+        env.GetRadarVoxels = function(radius)
+            local p = W.players[src]
+            if not p or p.entityId < 0 then return nil end
+            local r = math.max(4, math.min(64, math.floor(tonumber(radius) or 28)))
+            local cx, cy, cz = math.floor(p.position.x), math.floor(p.position.y), math.floor(p.position.z)
+            local size, level = 2 * r + 1, {}
+            for dz = -r, r do
+                for dx = -r, r do level[#level + 1] = ((cx + dx) * 7 + (cz + dz) * 13) % 5 == 0 and 1 or 0 end
+            end
+            local entities = {}
+            for s2, q in pairs(W.players) do
+                if s2 ~= src and q.entityId >= 0 and math.abs(q.position.x - p.position.x) <= r and math.abs(q.position.z - p.position.z) <= r then
+                    entities[#entities + 1] = { id = q.entityId, type = 'player', name = q.name, x = q.position.x, y = q.position.y,
+                        z = q.position.z, yaw = 0, hostile = false, isPlayer = true }
+                end
+            end
+            return { cx = cx, cy = cy, cz = cz, radius = r, size = size, levels = { level }, entities = entities }
+        end
 
         env.AddEventHandler = function(ev, fn)
             handlers[ev] = handlers[ev] or {}
