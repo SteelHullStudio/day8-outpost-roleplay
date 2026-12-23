@@ -31,6 +31,17 @@ local function sendConfig()
     applyShown()
 end
 
+-- only the players and hostiles the settings ask for, and only what the page draws of them
+local function dotsOf(entities)
+    local keep = {}
+    for _, e in ipairs(entities or {}) do
+        if (e.isPlayer and Config.ShowPlayers ~= false) or (e.hostile and Config.ShowHostiles == true) then
+            keep[#keep + 1] = { x = e.x, z = e.z, player = e.isPlayer == true }
+        end
+    end
+    return keep
+end
+
 local function scan()
     local fn = rawget(_G, 'GetRadarVoxels')
     if not fn then
@@ -42,13 +53,7 @@ local function scan()
     end
     local ok, v = pcall(fn, tonumber(Config.VoxelRadius) or 28, 1)
     if not ok or type(v) ~= 'table' then return nil end
-    local keep = {}
-    for _, e in ipairs(v.entities or {}) do
-        if (e.isPlayer and Config.ShowPlayers ~= false) or (e.hostile and Config.ShowHostiles == true) then
-            keep[#keep + 1] = { x = e.x, z = e.z, player = e.isPlayer == true }
-        end
-    end
-    v.entities = keep
+    v.entities = dotsOf(v.entities)
     return v
 end
 
@@ -72,6 +77,38 @@ local function sameTerrain(a, b, cellByCell)
     if type(la) ~= 'table' or type(lb) ~= 'table' or #la ~= #lb then return la == lb end
     for i = 1, #la do if la[i] ~= lb[i] then return false end end
     return true
+end
+
+-- What changed around the player since the last look (Day8Core 0.7.232): the table for the page, or nil when there is
+-- nothing new. whole: everything, for a page that has nothing yet. Without this native the whole area is read and
+-- compared on every look (GetRadarVoxels), as before.
+local radarChanges = rawget(_G, 'GetRadarChanges')
+if type(radarChanges) ~= 'function' then radarChanges = nil end
+local wantWhole, changesSent = true, 0   -- changesSent goes along with every tick: the page sees that it missed one
+
+local function lookAround(radius, levels, whole)
+    whole = whole or wantWhole
+    local ok, d = pcall(radarChanges, radius, levels, whole)
+    if not ok or type(d) ~= 'table' then
+        if whole then wantWhole = true end
+        return nil
+    end
+    if d.full then wantWhole = false end
+    return d
+end
+
+-- What of the changes the page has to know: nil when none of it shows on the map.
+local shownNow = { entities = {} }
+local function news(d)
+    if not d then return nil end
+    local dots = d.entities and dotsOf(d.entities)
+    if dots and not d.full and sameDots({ entities = dots }, shownNow) then dots = nil end
+    if not d.full and not d.changes and not dots and d.cx == shownNow.cx and d.cy == shownNow.cy and d.cz == shownNow.cz then return nil end
+    shownNow.cx, shownNow.cy, shownNow.cz = d.cx, d.cy, d.cz
+    if dots then shownNow.entities = dots end
+    d.entities = dots
+    changesSent = changesSent + 1
+    return d
 end
 
 AddEventHandler('orp:characterSelecting', function()
@@ -139,6 +176,12 @@ RegisterNUICallback('ready', function(_, cb)
     sendConfig()
 end)
 
+-- The page missed a message.
+RegisterNUICallback('blocks', function(_, cb)
+    cb({ ok = true })
+    wantWhole = true
+end)
+
 exports('SetMinimapVisible', function(on)
     visible = on == true
     applyShown()
@@ -163,7 +206,14 @@ CreateThread(function()
                     or math.abs(heading - onPage.heading) > 0.5
                 -- terrain every second tick keeps the scan cheap; a new block in the middle or a moved dot is seen at
                 -- once, a door or a block that changes elsewhere within a second
-                local voxels = tick % 2 == 1 and scan() or nil
+                local voxels, blocks = nil, nil
+                if radarChanges then
+                    if tick % 2 == 1 or not onPage or wantWhole then
+                        blocks = news(lookAround(tonumber(Config.VoxelRadius) or 28, 1, not onPage))
+                    end
+                elseif tick % 2 == 1 then
+                    voxels = scan()
+                end
                 local newTerrain = false
                 if voxels then
                     local had = onPage and onPage.voxels
@@ -176,9 +226,11 @@ CreateThread(function()
                         newTerrain = not sameDots(voxels, had) or not sameTerrain(voxels, had, cellByCell)
                     end
                 end
-                if moved or newTerrain then
+                if moved or newTerrain or blocks then
                     local msg = { action = 'tick', x = pos.x, z = pos.z, heading = heading }
                     if newTerrain then msg.voxels = voxels end
+                    msg.blocks = blocks
+                    if radarChanges then msg.number = changesSent end
                     SendNUIMessage(msg)
                     onPage = { x = pos.x, z = pos.z, heading = heading, voxels = newTerrain and voxels or (onPage and onPage.voxels) }
                 end

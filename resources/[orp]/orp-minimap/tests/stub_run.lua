@@ -194,5 +194,65 @@ do
     check(sent >= 1 and terrain == 1, 'minimap: the page loaded again, it gets everything again (' .. sent .. ' ticks, ' .. terrain .. ' with terrain)')
 end
 
+-- 6. with GetRadarChanges (Day8Core 0.7.232) the page gets everything once and then only what changed
+do
+    local nui, nuiCb, events, co, given = {}, {}, {}, nil, nil
+    local S = base()
+    local nothing = function() end
+    S.SendNUIMessage = function(m) nui[#nui + 1] = m end
+    S.TriggerServerEvent, S.RegisterNetEvent, S.RegisterCommand, S.RegisterKeyMapping = nothing, nothing, nothing, nothing
+    S.AddEventHandler = function(name, fn) events[name] = fn end
+    S.RegisterNUICallback = function(name, fn) nuiCb[name] = fn end
+    S.IsNuiFocused = function() return false end
+    S.GetCurrentResourceName = function() return 'orp-minimap' end
+    S.exports = setmetatable({}, { __call = function() end })
+    S.CreateThread = function(fn) co = coroutine.create(fn) end
+    S.Wait = function(ms) coroutine.yield(ms) end
+    S.GetGameTimer = function() return 0 end
+    S.PlayerPedId = function() return 7 end
+    local x, door, other, scans = 10.5, false, nil, 0
+    S.GetEntityCoords = function() return { x = x, y = 50, z = 20 } end
+    S.GetEntityHeading = function() return 0 end
+    S.GetRadarVoxels = function() scans = scans + 1 end
+    S.GetRadarChanges = function(radius, levels, full)
+        local cx = math.floor(x)
+        full = full or not given
+        if not full and given.cx == cx and given.other == other and not door then return false end
+        local d = { cx = cx, cy = 50, cz = 20, radius = radius, size = radius * 2 + 1, heightLevels = levels, full = full or nil }
+        if full or door or given.cx ~= cx then d.changes = '0:1' end
+        if full or given.other ~= other then d.entities = { { x = other or 0, z = 20, isPlayer = other ~= nil, hostile = other == nil } } end
+        given, door = { cx = cx, other = other }, false
+        return d
+    end
+    local f = assert(loadfile(dir .. '/client/main.lua'))
+    setfenv(f, S); f()
+    events['orp:characterReady']()
+    coroutine.resume(co)
+    local function ticks(n)
+        local from, t = #nui, {}
+        for _ = 1, n do assert(coroutine.resume(co)) end
+        for i = from + 1, #nui do if nui[i].action == 'tick' then t[#t + 1] = nui[i] end end
+        return t
+    end
+    local t = ticks(6)
+    check(#t == 1 and t[1].blocks.full and #t[1].blocks.entities == 0, 'changes: everything once, without the zombie, then nothing')
+    x = x + 1
+    t = ticks(2)
+    check(t[#t].number == 2 and not (t[1].blocks or t[2] and t[2].blocks).full, 'changes: a step sends what changed')
+    door = true
+    t = ticks(2)
+    check(#t == 1 and t[1].blocks.changes, 'changes: a door, while standing still, within two ticks')
+    other = 12
+    t = ticks(2)
+    check(#t == 1 and t[1].blocks.entities[1].player, 'changes: another player walks up')
+    nuiCb.blocks({}, function() end)
+    t = ticks(1)
+    check(#t == 1 and t[1].blocks.full, 'changes: the page missed a message, everything with the next tick')
+    nuiCb.ready({}, function() end)
+    t = ticks(1)
+    check(#t == 1 and t[1].blocks.full, 'changes: the page opened again, everything with the next tick')
+    check(scans == 0, 'changes: the whole area is never read')
+end
+
 print(('%d passed, %d failed'):format(passes, failures))
 os.exit(failures == 0 and 0 or 1)

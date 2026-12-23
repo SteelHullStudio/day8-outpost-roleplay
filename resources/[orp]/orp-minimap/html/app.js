@@ -6,6 +6,11 @@
   const WAYPOINT_ICON = 'ui_game_symbol_map_waypoint_set';
   const cfg = { width: 25, height: 20, offsetX: 0, offsetY: 0, followConditions: true, rotate: true, blips: true, waypoint: true };
   const st = { x: 0, z: 0, heading: 0, zoom: 1, voxels: null, waypoint: null, blips: [], conditions: 0, shown: false };
+  // blocks.js: the blocks around the player, from what changed
+  const blocks = window.Day8Blocks.create(() => {
+    if (typeof GetParentResourceName !== 'function') return;
+    fetch(`https://${GetParentResourceName()}/blocks`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => {});
+  });
   const icons = {};
   const pending = new Set();
 
@@ -233,7 +238,9 @@
         st.x = Number(m.x) || 0;
         st.z = Number(m.z) || 0;
         st.heading = Number(m.heading) || 0;
-        if (m.voxels && typeof m.voxels === 'object') st.voxels = m.voxels;
+        if (m.blocks) st.voxels = blocks.take(m.blocks, m.number) || st.voxels;
+        else blocks.check(m.number);
+        if (m.voxels && typeof m.voxels === 'object') st.voxels = m.voxels;   // Day8Core before 0.7.232
         header();
         draw();
         break;
