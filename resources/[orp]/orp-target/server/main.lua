@@ -114,8 +114,9 @@ local function core()
 end
 
 local function call(res, fn, ...)
-    local args = { ... }
-    local ok, r = pcall(function() return exports[res][fn](exports[res], table.unpack(args)) end)
+    local args, n = { ... }, select('#', ...)
+    -- one proxy for the call: Day8 drops only the proxy the function came from, any other is passed on as an argument
+    local ok, r = pcall(function() local e = exports[res] return e[fn](e, table.unpack(args, 1, n)) end)
     if ok then return r end
     return nil
 end
