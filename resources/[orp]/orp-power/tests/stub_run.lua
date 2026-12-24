@@ -63,7 +63,12 @@ local function newWorld(store, before, cfg)
     -- what a player carries (W.items[src][item]), answered at once
     S.GetItemCount = function(src, item, cb) cb((W.items[src] or {})[item] or 0, 'game') end
     -- the power grid: W.nodes by 'x_y_z'
-    S.GetBlock = function(x, y, z) local n = W.nodes[k3({ x = x, y = y, z = z })] return n and { x = x, y = y, z = z, name = n.name } or nil end
+    -- nil where the chunk is not loaded; W.loaded: every chunk is loaded (air where no power block is)
+    S.GetBlock = function(x, y, z)
+        local n = W.nodes[k3({ x = x, y = y, z = z })]
+        if n then return { x = x, y = y, z = z, name = n.name } end
+        return W.loaded and { x = x, y = y, z = z, name = 'air' } or nil
+    end
     S.GetPowerNode = function(p)
         local n = W.nodes[k3(p)]
         if not n then return nil end
@@ -78,6 +83,7 @@ local function newWorld(store, before, cfg)
             if d <= r then local c = deepcopy(n) c.distance = d list[#list + 1] = c end
         end
         table.sort(list, function(a, b) return a.distance < b.distance end)
+        for i = #list, 257, -1 do list[i] = nil end   -- like the native: the 256 nearest
         return list
     end
     S.SetPowerCircuit = function(id, c)
@@ -721,8 +727,11 @@ do
         'wire tool: a link the wire check refuses is not made, and says why')
     local W2 = newWorld(W.kvp, world)
     check(W2.links['orp-power:link:1_60_2>0_60_0'] ~= nil, 'wire tool: an ensure makes the links again')
-    local W3 = newWorld(W.kvp, function(W3) W3.node(PANEL, 'relay', 'electricwirerelay') end)
-    check(W3.links['orp-power:link:1_60_2>0_60_0'] == nil and (W3.kvp.links or {})['orp-power:link:1_60_2>0_60_0'] == nil, 'wire tool: a link to a block that is gone is dropped')
+    local W3 = newWorld(W.kvp, function(W3) W3.node(PANEL, 'relay', 'electricwirerelay') W3.loaded = true end)
+    W3.loop()
+    check(W3.links['orp-power:link:1_60_2>0_60_0'] == nil and (W3.kvp.links or {})['orp-power:link:1_60_2>0_60_0'] ~= nil, 'wire tool: a link to a block that is gone is kept for two looks')
+    W3.loop()
+    check((W3.kvp.links or {})['orp-power:link:1_60_2>0_60_0'] == nil, 'wire tool: a link to a block that is really gone is dropped at the third look')
     local W4 = newWorld(nil, world, { Wires = 'lamps' })
     W4.join(1, '111')
     check(W4.tool(1, 'lay', PANEL, 'electricwirerelay', LAMP2, 'ceilingLight01_player') == true and W4.has('0_60_0:c1', LAMP2), "lamps: a lamp still goes on the panel")
@@ -870,6 +879,95 @@ do
     W.from(2, 'orp-power:open', PANEL)
     W.act(2, '0_60_0', 'allOff')
     check(W.circuits['0_60_0:c1'].on == true and W.noted(2, 'this panel is not yours', 'error'), 'all off: not for somebody else\'s panel')
+end
+
+-- 25. the wire tool's positions come from the player's game: one end within WireReach (10 m) of the player, the
+--     other within WireLength (30 m) more
+do
+    local FAR = { x = 0, y = 60, z = 38 }
+    local W = newWorld(nil, function(W) room(W) W.node(FAR, 'relay', 'electricwirerelay') end)
+    W.join(1, '111', { x = 60, y = 60, z = 60 })
+    check(W.tool(1, 'lay', GEN, 'generatorbank', PANEL, 'electricwirerelay') == true and W.links['orp-power:link:1_60_2>0_60_0'] == nil
+        and W.noted(1, 'No wire: you are too far from it', 'error'), 'reach: no link for a player far from both blocks')
+    check(W.tool(1, 'lay', PANEL, 'electricwirerelay', LAMP1, 'ceilingLight01_player') == true and #((W.exports.GetPanel('0_60_0') or {}).circuits or {}) == 0,
+        'reach: no lamp put on a panel from far away')
+    W.players[1].position = { x = 2, y = 60, z = 0 }
+    check(W.tool(1, 'lay', PANEL, 'electricwirerelay', FAR, 'electricwirerelay') == true and W.links['orp-power:link:0_60_0>0_60_38'] ~= nil,
+        'reach: one end near, the other 38 m away: linked')
+    W.players[1].position = { x = 0, y = 60, z = -12 }
+    check(W.tool(1, 'lay', GEN, 'generatorbank', PANEL, 'electricwirerelay') == true and W.links['orp-power:link:1_60_2>0_60_0'] == nil,
+        'reach: 12 m from the nearest end: refused')
+end
+
+-- 26. at a start, links and old wires that cannot be made yet are kept and tried again every sweep; one goes only
+--     when its block is really gone (chunk loaded, no power block, three looks in a row) or both its blocks are there
+--     and it still cannot be made
+do
+    local LINK = 'orp-power:link:1_60_2>0_60_0'
+    local saved = { links = { [LINK] = { from = '1_60_2', to = '0_60_0', by = '111' } }, takeover = { ['3_60_0'] = { from = '0_60_0' } } }
+    -- the world's power is not there yet at the start: kept, then made when it is
+    local W = newWorld(deepcopy(saved), function() end)
+    check((W.kvp.links or {})[LINK] ~= nil and (W.kvp.takeover or {})['3_60_0'] ~= nil, 'start: kept while the world\'s power is not there')
+    for _ = 1, 4 do W.loop() end
+    check((W.kvp.links or {})[LINK] ~= nil and (W.kvp.takeover or {})['3_60_0'] ~= nil, 'start: kept while the chunks are not loaded, however long')
+    room(W)
+    W.wire(PANEL, LAMP1)
+    W.loop()
+    check(W.links[LINK] ~= nil and W.isOpen(PANEL, LAMP1), 'start: made again at the next sweep once the power is there')
+    -- the generator is really gone, and the old wire was cut while orp-power was stopped
+    local W2 = newWorld(deepcopy(saved), function(W2)
+        W2.node(PANEL, 'relay', 'electricwirerelay')
+        W2.node(LAMP1, 'consumer', 'ceilingLight01_player')
+        W2.loaded = true
+    end)
+    W2.loop()
+    check((W2.kvp.links or {})[LINK] ~= nil and (W2.kvp.takeover or {})['3_60_0'] ~= nil, 'start: a block gone is kept for two looks')
+    W2.loop()
+    check((W2.kvp.links or {})[LINK] == nil and (W2.kvp.takeover or {})['3_60_0'] == nil, 'start: dropped at the third look')
+end
+
+-- 27. the panel shows the wire tool's links of its relay and around it; who may change the panel takes one away
+do
+    local W = newWorld(nil, room)
+    W.join(1, '111'); W.join(2, '222')
+    W.tool(1, 'lay', GEN, 'generatorbank', PANEL, 'electricwirerelay')
+    W.tool(1, 'lay', SWITCH, 'switchLight', LAMP2, 'ceilingLight01_player')
+    W.from(1, 'orp-power:open', PANEL)
+    W.act(1, '0_60_0', 'rename', { name = 'Hall' })   -- the first who changes a panel owns it
+    local ls, byId = (W.last(1) or {}).links or {}, {}
+    for _, l in ipairs(ls) do byId[l.id] = l end
+    local gl = byId['orp-power:link:1_60_2>0_60_0'] or {}
+    check(#ls == 2 and gl.from == 'Generatorbank' and gl.toHere == true and byId['orp-power:link:2_61_0>5_60_0'] ~= nil,
+        'links: the panel shows the generator\'s link and the switch\'s link near it')
+    W.from(2, 'orp-power:open', PANEL)
+    W.act(2, '0_60_0', 'unlink', { id = 'orp-power:link:1_60_2>0_60_0' })
+    check(W.links['orp-power:link:1_60_2>0_60_0'] ~= nil, 'links: not taken away by somebody who may not change the panel')
+    W.act(1, '0_60_0', 'unlink', { id = 'orp-power:link:1_60_2>0_60_0' })
+    local W2 = newWorld(W.kvp, room)
+    check(W.links['orp-power:link:1_60_2>0_60_0'] == nil and W2.links['orp-power:link:1_60_2>0_60_0'] == nil and W2.links['orp-power:link:2_61_0>5_60_0'] ~= nil,
+        'links: taken away from the panel, still away after an ensure')
+end
+
+-- 28. the takeover looks at the whole cell a player comes into, its far corner too, also when 300 other power blocks
+--     stand in the middle (the native gives the 256 nearest: a crowded cell is looked at in quarters)
+do
+    local R, L = { x = 62, y = 60, z = 62 }, { x = 62, y = 60, z = 60 }
+    local function corner(W)
+        W.node(R, 'relay', 'electricwirerelay')
+        W.node(L, 'consumer', 'ceilingLight01_player')
+        W.wire(R, L)
+    end
+    local W = newWorld(nil, corner)
+    W.join(1, '111', { x = 1, y = 60, z = 1 })
+    W.loop()
+    check(W.isOpen(R, L) and lampsOf(W, '62_60_62') == 1, 'takeover: the relay in the far corner of the cell (86 m away) is taken over')
+    local W2 = newWorld(nil, function(W2)
+        corner(W2)
+        for i = 0, 299 do W2.node({ x = 24 + i % 17, y = 60, z = 24 + math.floor(i / 17) }, 'consumer', 'ceilingLight01_player') end
+    end)
+    W2.join(1, '111', { x = 1, y = 60, z = 1 })
+    W2.loop()
+    check(W2.isOpen(R, L), 'takeover: also with 300 power blocks in the middle of the cell')
 end
 
 -- The bench (ORP_BENCH=1): 300 lamps on 25 relays behind one generator, wired the old way; a player walks past them.

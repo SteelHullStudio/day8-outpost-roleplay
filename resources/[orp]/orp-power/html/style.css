@@ -70,3 +70,13 @@ html, body { width: 100%; height: 100%; overflow: hidden; user-select: none; }
 .controls { display: flex; flex-direction: column; gap: 0.4rem; justify-content: center; }
 .controls .orp-btn { height: 2rem; min-width: 6.5rem; }
 .controls .orp-btn.on { border-color: var(--orp-accent); color: var(--orp-accent); }
+
+/* The wire tool's links: what each joins, how far, and a button to take it away */
+.links { margin-top: 0.7rem; }
+.links .col-head { margin-bottom: 0.4rem; }
+.link-list { max-height: 6.4rem; display: flex; flex-direction: column; gap: 0.3rem; padding-right: 0.3rem; }
+.link { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 0.5rem; padding: 0.2rem 0.3rem 0.2rem 0.6rem; background: var(--orp-panel-2); border: 1px solid var(--orp-line); border-radius: var(--orp-radius-sm); font-size: max(12px, 0.82rem); }
+.link:hover { border-color: var(--orp-accent); }
+.link .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--orp-text); }
+.link .d { color: var(--orp-faint); }
+.link .icon-btn { width: 1.7rem; height: 1.7rem; }

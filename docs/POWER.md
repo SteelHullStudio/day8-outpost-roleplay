@@ -35,7 +35,7 @@ the new spot can take them. `Hide this panel's cables` hides the wires that leav
 everyone; they keep working.
 
 ## The wire tool lays orp-power's wires
-With Day8Core 0.7.240 or newer the wire tool works on orp-power instead of the game's wires (`Wires` in
+With Day8Core 0.7.241 or newer the wire tool works on orp-power instead of the game's wires (`Wires` in
 config.lua):
 
 - A lamp, switch or device wired to a relay goes on that relay's panel, without a wire: on its first
@@ -44,7 +44,11 @@ config.lua):
   reason.
 - Any other wire (a generator, battery or solar bank to a relay, a relay to a relay) becomes a link of
   orp-power: it carries the power without a wire on screen, after the same length and voltage check as
-  the game's wire. Links come back after a restart.
+  the game's wire. Links come back after a restart. The relay's panel lists its links and the ones
+  around it (an end within `Radius`): point at one to see its far end, × takes it away. Who may change
+  the panel removes the relay's links; a link around it needs both ends to be yours.
+- The player must stand near the wire: one end within `WireReach` (10 m), the other within `WireLength`
+  (30 m) more. The positions come from the player's game, so the server checks them.
 - `Wires = 'lamps'` sends only lamps, switches and devices to panels; `'game'` keeps the game's own wires,
   as before 0.4.0. Older cores always lay the game's wires.
 
@@ -52,7 +56,13 @@ Old worlds keep their wires and are taken over once, as players come near them (
 wired straight to a relay goes on that relay's panel (circuit Lights), its old wire is held open and hidden.
 The wire stays in the world's save, so nothing is lost. Switches before a relay, doors, traps and other
 devices stay wired (`TakeOverMatch`, `TakeOverAll`). Cutting a taken-over wire with the wire tool cuts it for
-real; its lamp stays on the panel.
+real; its lamp stays on the panel. The map is looked at in squares of `TakeOverRadius` (64 m), the whole square
+a player comes into, `TakeOverHeight` (32 m) above and below; a crowded square is looked at in quarters.
+
+At a start, links and taken-over wires that cannot be made yet (the world's power still loading, a block
+not there for a moment) are kept and tried again every `TakeOverSeconds`. One is dropped only when its block
+is really gone (its chunk loaded and no power block there, three looks in a row), or when both its blocks
+are there and it still cannot be made (a wire cut while orp-power was stopped).
 
 | Command (staff) | What |
 |---|---|
@@ -102,8 +112,8 @@ Tests: `luajit resources/[orp]/orp-power/tests/stub_run.lua resources/[orp]/orp-
 | Export | What |
 |---|---|
 | `Open(player, pos)` | opens the panel at a relay, or the panel a lamp or switch at `pos` is on; for a player it needs the wire tool in the hand (`Tool`); returns `true, key` or `false, reason` |
-| `Action(player, key, action, data)` | what the panel's buttons do: `newCircuit`, `renameCircuit`, `deleteCircuit`, `assign`, `unassign`, `toggle`, `timer`, `wires`, `rename`, `allOn`, `allOff`, `night` |
-| `GetPanel(key)`, `GetPayload(player, key)` | a panel as stored, and as the page gets it (with `grid`: supply, demand, served, sources, batteries, tripped) |
+| `Action(player, key, action, data)` | what the panel's buttons do: `newCircuit`, `renameCircuit`, `deleteCircuit`, `assign`, `unassign`, `toggle`, `timer`, `wires`, `rename`, `allOn`, `allOff`, `night`, `unlink` (`{ id }`) |
+| `GetPanel(key)`, `GetPayload(player, key)` | a panel as stored, and as the page gets it (with `grid`: supply, demand, served, sources, batteries, tripped; and `links`) |
 | `ReadMeter(property)`, `AddUsage(property, kWh)` | a property's meter; add or take off usage |
 | `Bill(property)`, `PayOpen(player)` | bill a property now; pay a player's open bills |
 | `TakeOver(pos, radius)` | takes the old wires around a point over now; returns how many |

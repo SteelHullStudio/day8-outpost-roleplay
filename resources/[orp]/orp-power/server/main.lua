@@ -3,6 +3,8 @@ local panels, used, viewers = {}, {}, {}
 local props = {}
 -- the wire tool: who holds it (their game says so, believed while they own one), and the block a panel was opened from
 local holding, focused, nearSent = {}, {}, {}
+-- the wire tool's links (link id -> { from, to, by }) and the old wires taken over (lamp key -> { from }); below
+local links, taken, storeWires = {}, {}, nil
 
 local function native(name) return rawget(_G, name) end
 local function log(message) TriggerEvent('orp:log', 'power', message, {}) end
@@ -234,6 +236,18 @@ local function payload(player, key)
         out.circuits[i].watts, out.circuits[i].lit = watts, lit
     end
     out.grid = gridOf(pos)
+    -- the wire tool's links of this relay and the ones around it (an end within Radius), nearest first
+    out.links = {}
+    for id, l in pairs(links) do
+        local a, b = posOf(l.from), posOf(l.to)
+        local da, db = dist(pos, a), dist(pos, b)
+        if l.from == key or l.to == key or math.min(da, db) <= Config.Radius then
+            local far = (l.from == key or (l.to ~= key and da > db)) and b or a
+            out.links[#out.links + 1] = { id = id, from = pretty(blockName(a)) or 'Power block', to = pretty(blockName(b)) or 'Power block',
+                fromHere = l.from == key, toHere = l.to == key, distance = math.floor(math.max(da, db) + 0.5), x = far.x, y = far.y, z = far.z }
+        end
+    end
+    table.sort(out.links, function(x, y) return x.distance < y.distance end)
     out.meter = meterOf(pos)
     return out
 end
@@ -300,6 +314,19 @@ local function act(player, key, action, data)
             c.on = action == 'allOn'
             setOn(circuitName(key, c), c.on)
         end
+    elseif action == 'unlink' then
+        -- a link of this relay, or one around it that the player could have laid (both ends theirs)
+        local l = type(data.id) == 'string' and links[data.id] or nil
+        if not l then return false, 'that link is gone' end
+        if l.from ~= key and l.to ~= key then
+            local a, b = posOf(l.from), posOf(l.to)
+            if math.min(dist(pos, a), dist(pos, b)) > Config.Radius then return false, 'not a link of this panel' end
+            if not canEdit(player, a, panels[l.from]) or not canEdit(player, b, panels[l.to]) then return false, 'that link is not yours' end
+        end
+        links[data.id] = nil
+        storeWires()
+        local unlink = native('UnlinkPower')
+        if unlink then unlink(data.id) end
     elseif action == 'night' then
         -- every circuit from dusk to dawn; pressed again (all of them are), no timers
         local all = #p.circuits > 0
@@ -500,19 +527,17 @@ AddEventHandler('blockActivated', function(player, block)
 end)
 
 -- ---------------------------------------------------------------- the wire tool on orp-power
--- Day8Core 0.7.240 tells when a player lays or cuts a wire with the wire tool (wireToolUsed) and can hold an old wire
+-- Day8Core 0.7.241 tells when a player lays or cuts a wire with the wire tool (wireToolUsed) and can hold an old wire
 -- open (SetPowerWireOpen). A lamp or device wired to a relay goes on that relay's panel, without a wire; any other wire
 -- becomes a link of orp-power (Wires = 'orp'). Old wires of the game are taken over once, as players come near them:
 -- a lamp wired to a relay goes on its panel and the old wire is held open. It stays in the world's save, so
 -- /powerwires restore gives every one back. Older cores: the game's wires, as before.
-local links = {}          -- link id -> { from = key, to = key, by = character }
-local taken = {}          -- lamp key -> { from = relay key }: an old wire of the game, held open
 local scanned, cells = {}, {}
 local takeOverOff = false
 
 local function wireMode() return Config.Wires or 'orp' end
 local function isDevice(n) return n ~= nil and not n.resource and (n.kind == 'consumer' or n.kind == 'switch') end
-local function storeWires()
+function storeWires()
     SetResourceKvp('links', links)
     SetResourceKvp('takeover', taken)
 end
@@ -539,10 +564,25 @@ local function circuitFor(player, key)
     return c and c.id, c == nil and 'no circuit' or nil
 end
 
+-- The positions come from the player's game: one end within WireReach of the player, the other within the wire's
+-- length more
+local function nearEnough(src, a, b)
+    local who = GetPlayer(src)
+    local at = who and who.position
+    if not at then return false end
+    local da, db = dist(at, a), dist(at, b)
+    local reach, len = tonumber(Config.WireReach) or 10, tonumber(Config.WireLength) or 30
+    return math.min(da, db) <= reach and math.max(da, db) <= reach + len
+end
+
 local function layWire(src, w)
     local fromKey, toKey = keyOf(w.from), keyOf(w.to)
     local a, b = GetPowerNode(posOf(fromKey)), GetPowerNode(posOf(toKey))
     if not a or not b then return nil end
+    if not nearEnough(src, posOf(fromKey), posOf(toKey)) then
+        notify(src, text('WireRefused', 'you are too far from it'), 'error')
+        return true
+    end
     local relayKey, devKey, devName
     if isDevice(b) and (panels[fromKey] or isPanelBlock(w.fromName)) then relayKey, devKey, devName = fromKey, toKey, w.toName
     elseif isDevice(a) and (panels[toKey] or isPanelBlock(w.toName)) then relayKey, devKey, devName = toKey, fromKey, w.fromName end
@@ -629,11 +669,10 @@ end
 
 -- Old wires of the game around a point: every lamp wired straight to a relay goes on that relay's panel and its wire is
 -- held open. A relay is looked at once a run; what was taken over is kept.
-function takeOver(at, radius)
+local function takeOverNodes(list)
     local hold, wiresOf = native('SetPowerWireOpen'), native('GetPowerWires')
-    if not Config.TakeOver or takeOverOff or not hold or not wiresOf or type(at) ~= 'table' then return 0 end
     local n = 0
-    for _, node in ipairs(GetPowerNodesNear(at, math.min(256, radius or Config.TakeOverRadius))) do
+    for _, node in ipairs(list) do
         local rk = keyOf(node)
         if not scanned[rk] and node.kind == 'relay' and not node.resource and (panels[rk] or isPanelBlock(blockName(node))) then
             scanned[rk] = true
@@ -673,6 +712,33 @@ function takeOver(at, radius)
             end
         end
     end
+    return n
+end
+
+-- GetPowerNodesNear gives at most 256 nodes: a part of the map that has more is looked at in quarters
+local NEAR_MOST = 256
+local function takeOverSquare(x0, z0, size, y)
+    local half = size / 2
+    local center = { x = x0 + half, y = y, z = z0 + half }
+    local radius = math.min(256, half * 1.4143 + (tonumber(Config.TakeOverHeight) or 32))
+    local list = GetPowerNodesNear(center, radius)
+    if #list >= NEAR_MOST and size > 16 then
+        local n = 0
+        for _, q in ipairs({ { 0, 0 }, { half, 0 }, { 0, half }, { half, half } }) do n = n + takeOverSquare(x0 + q[1], z0 + q[2], half, y) end
+        return n
+    end
+    return takeOverNodes(list)
+end
+
+function takeOver(at, radius)
+    if not Config.TakeOver or takeOverOff or not native('SetPowerWireOpen') or not native('GetPowerWires') or type(at) ~= 'table' then return 0 end
+    local n
+    if radius == 'cell' then
+        local size = math.max(16, tonumber(Config.TakeOverRadius) or 64)
+        n = takeOverSquare(math.floor(at.x / size) * size, math.floor(at.z / size) * size, size, at.y)
+    else
+        n = takeOverNodes(GetPowerNodesNear(at, math.min(256, radius or Config.TakeOverRadius)))
+    end
     if n > 0 then
         storeWires()
         log(('took over %d old wire(s) near %s'):format(n, keyOf(at)))
@@ -680,8 +746,60 @@ function takeOver(at, radius)
     return n
 end
 
+-- Links and old wires that could not be made again yet (the world's power still loading, a block not there for a
+-- moment) are kept and tried again every sweep. One is dropped only when its block is really gone: its chunk is
+-- loaded and no power block is there, three looks in a row; also when both its blocks are there and it still
+-- cannot be made (an old wire cut while orp-power was stopped, a link that a game wire took the place of).
+local pendingLinks, pendingTaken, misses = {}, {}, {}
+local function goneAt(key)
+    local p = posOf(key)
+    local get = native('GetBlock')
+    return get ~= nil and get(p.x, p.y, p.z) ~= nil and GetPowerNode(p) == nil
+end
+local function strike(id, gone)
+    if not gone then misses[id] = nil return false end
+    misses[id] = (misses[id] or 0) + 1
+    return misses[id] >= 3
+end
+local function retryWires()
+    local hold, link = native('SetPowerWireOpen'), native('LinkPower')
+    local dropped = false
+    if hold then
+        for dk in pairs(pendingTaken) do
+            local t = taken[dk]
+            if not t then
+                pendingTaken[dk] = nil
+            elseif hold(posOf(t.from), posOf(dk), true) then
+                pendingTaken[dk], misses['t:' .. dk] = nil, nil
+            else
+                local both = GetPowerNode(posOf(t.from)) ~= nil and GetPowerNode(posOf(dk)) ~= nil
+                if strike('t:' .. dk, both or goneAt(t.from) or goneAt(dk)) then
+                    taken[dk], pendingTaken[dk], misses['t:' .. dk], dropped = nil, nil, nil, true
+                end
+            end
+        end
+    end
+    if link then
+        for id in pairs(pendingLinks) do
+            local l = links[id]
+            if not l then
+                pendingLinks[id] = nil
+            elseif link(id, posOf(l.from), posOf(l.to)) then
+                pendingLinks[id], misses['l:' .. id] = nil, nil
+            else
+                local both = GetPowerNode(posOf(l.from)) ~= nil and GetPowerNode(posOf(l.to)) ~= nil
+                if strike('l:' .. id, both or goneAt(l.from) or goneAt(l.to)) then
+                    links[id], pendingLinks[id], misses['l:' .. id], dropped = nil, nil, nil, true
+                end
+            end
+        end
+    end
+    if dropped then storeWires() end
+end
+
 -- Every TakeOverSeconds: the old wires around each player who came into a new part of the map
 local function sweep()
+    if next(pendingTaken) or next(pendingLinks) then retryWires() end
     if Config.TakeOver and not takeOverOff and native('SetPowerWireOpen') then
         local size = math.max(16, tonumber(Config.TakeOverRadius) or 64)
         for _, pl in ipairs(core:GetOnlinePlayers() or {}) do
@@ -691,7 +809,7 @@ local function sweep()
                 local cell = math.floor(at.x / size) .. '_' .. math.floor(at.z / size)
                 if not cells[cell] then
                     cells[cell] = true
-                    takeOver(at, size)
+                    takeOver(at, 'cell')
                 end
             end
         end
@@ -1007,14 +1125,9 @@ local function start()
     links = type(GetResourceKvp('links')) == 'table' and GetResourceKvp('links') or {}
     taken = type(GetResourceKvp('takeover')) == 'table' and GetResourceKvp('takeover') or {}
     takeOverOff = GetResourceKvp('takeover:off') == true
-    local hold, link, dropped = native('SetPowerWireOpen'), native('LinkPower'), false
-    for dk, t in pairs(taken) do
-        if hold and not hold(posOf(t.from), posOf(dk), true) then taken[dk], dropped = nil, true end
-    end
-    for id, l in pairs(links) do
-        if link and not link(id, posOf(l.from), posOf(l.to)) then links[id], dropped = nil, true end
-    end
-    if dropped then storeWires() end
+    for dk in pairs(taken) do pendingTaken[dk] = true end
+    for id in pairs(links) do pendingLinks[id] = true end
+    retryWires()
     props = {}
     if Config.Meters then
         for _, pr in ipairs(housing() or {}) do
@@ -1078,7 +1191,7 @@ exports('AddUsage', function(propId, kwh)
     return nil
 end)
 
--- the wire tool and the old wires (Day8Core 0.7.240 or newer)
+-- the wire tool and the old wires (Day8Core 0.7.241 or newer)
 exports('TakeOver', function(pos, radius) return takeOver(pos, radius) end)
 exports('RestoreWires', function() return restoreWires() end)
 exports('GetLinks', function() return links end)

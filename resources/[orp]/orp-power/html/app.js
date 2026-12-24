@@ -39,6 +39,28 @@
     el('span', { class: 'k', text: key }), el('span', { class: 'v', text: value }), extra || null, sub ? el('span', { class: 's', text: sub }) : null,
   ]);
 
+  // The wire tool's links of this relay and around it: what each one joins, and a button to take it away
+  function renderLinks(links, edit) {
+    links = list(links);
+    const box = $('links');
+    box.textContent = '';
+    $('linksBox').hidden = links.length === 0;
+    $('linkCount').textContent = links.length ? `${links.length} laid with the wire tool` : '';
+    links.forEach((l) => {
+      const del = el('button', { class: 'orp-btn orp-btn-danger icon-btn', type: 'button', title: 'Take this link away', text: '×' });
+      del.disabled = !edit;
+      del.onclick = () => act('unlink', { id: l.id });
+      const row = el('div', { class: 'link' }, [
+        el('span', { class: 'n', text: `${l.fromHere ? 'This panel' : l.from} → ${l.toHere ? 'this panel' : l.to}` }),
+        el('span', { class: 'd', text: `${l.distance} m` }),
+        del,
+      ]);
+      row.onmouseenter = () => post('hover', { x: l.x, y: l.y, z: l.z });
+      row.onmouseleave = () => post('hover', {});
+      box.appendChild(row);
+    });
+  }
+
   // The grid this panel is on: load against supply, its sources, batteries, what tripped, and the whole panel's switches
   function renderGrid(g, circuits, edit) {
     const box = $('grid');
@@ -172,6 +194,7 @@
     }
     $('circuitCount').textContent = `${circuits.length} of ${s.limits ? s.limits.circuits : 8}`;
     renderGrid(s.grid, circuits, edit);
+    renderLinks(s.links, edit);
 
     const nl = $('nearby');
     nl.textContent = '';
@@ -248,6 +271,10 @@
         ],
         tripped: [{ label: 'Breaker', x: 0, y: 0, z: 0, distance: 9 }],
       },
+      links: [
+        { id: 'l1', from: 'Generatorbank', to: 'Relay', fromHere: false, toHere: true, distance: 6, x: 0, y: 0, z: 0 },
+        { id: 'l2', from: 'Switch', to: 'Spotlight', fromHere: false, toHere: false, distance: 9, x: 0, y: 0, z: 0 },
+      ],
       nearby: [
         { key: 'a', x: 0, y: 0, z: 0, kind: 'lamp', label: 'Ceiling light 01', watts: 5, powered: true, distance: 2.4, circuit: 'c1' },
         { key: 'b', x: 0, y: 0, z: 0, kind: 'lamp', label: 'Ceiling light 01', watts: 5, powered: true, distance: 3.1, circuit: 'c1' },
