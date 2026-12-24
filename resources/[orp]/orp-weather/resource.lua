@@ -1,5 +1,5 @@
 name 'orp-weather'
-version '0.2.5'
+version '0.2.6'
 author 'Steel Hull Studio'
 description 'The weather line of the ORP HUD: condition, temperature, wind and shelter under the compass, with d8-weather events when it runs'
 game_version '3.5'

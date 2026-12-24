@@ -195,7 +195,8 @@ do
 end
 
 -- 6. with GetRadarChanges (Day8Core 0.7.232) the page gets everything once and then only what changed
-do
+for _, day8 in ipairs({ 'with SetNuiPlace', 'older Day8' }) do
+    local check = function(ok, what) check(ok, what .. ' (' .. day8 .. ')') end
     local nui, nuiCb, events, co, given = {}, {}, {}, nil, nil
     local S = base()
     local nothing = function() end
@@ -213,6 +214,11 @@ do
     local x, door, other, scans = 10.5, false, nil, 0
     S.GetEntityCoords = function() return { x = x, y = 50, z = 20 } end
     S.GetEntityHeading = function() return 0 end
+    local fed = nil
+    if day8 ~= 'older Day8' then   -- Day8 gives the page the place itself: the script does not ask where the player is
+        S.SetNuiPlace = function(on, every) fed = on and every or nil end
+        S.GetEntityCoords, S.GetEntityHeading, S.PlayerPedId = nil, nil, nil
+    end
     S.GetRadarVoxels = function() scans = scans + 1 end
     S.GetRadarChanges = function(radius, levels, full)
         local cx = math.floor(x)
@@ -252,6 +258,15 @@ do
     t = ticks(1)
     check(#t == 1 and t[1].blocks.full, 'changes: the page opened again, everything with the next tick')
     check(scans == 0, 'changes: the whole area is never read')
+    if day8 ~= 'older Day8' then
+        check(fed == 200 and t[1].x == nil, 'the page gets the place from Day8, at the pace of the config')
+        events['orp:characterSelecting']() check(fed == nil, 'hidden: no longer')
+        t = ticks(4) check(#t == 0, 'hidden: no blocks either')
+        events['orp:characterReady']() t = ticks(1)
+        check(fed == 200 and #t == 1 and t[1].blocks.full, 'shown again: the place and everything around')
+    else
+        check(t[1].x == x, 'the place comes along')
+    end
 end
 
 print(('%d passed, %d failed'):format(passes, failures))

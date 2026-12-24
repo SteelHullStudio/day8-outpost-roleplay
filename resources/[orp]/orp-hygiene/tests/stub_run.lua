@@ -292,6 +292,46 @@ do
     check(type(l) == 'table' and next(l) == nil, 'client: clean again, the HUD gets an empty list')
 end
 
+-- Exertion: with GetPlayerStat the script reads one number twice a second and never gets the table of all stats; with an
+-- older Day8 the event does it. Both report the same for the same run, but for the half second between two looks.
+do
+    local function report(new)
+        local C = { events = {}, threads = {}, sent = {} }
+        local stats = { stamina = 100, maxStamina = 120, temperature = 50 }
+        local S = { pairs = pairs, ipairs = ipairs, next = next, type = type, tostring = tostring, tonumber = tonumber, math = math,
+            string = string, table = table, pcall = pcall, rawget = rawget }
+        S._G = S
+        S.Config = { Enabled = true, Wash = {}, Stink = {}, TickSeconds = 10 }
+        S.AddEventHandler = function(name, fn) C.events[name] = fn end
+        S.TriggerServerEvent = function(name, data) if name == 'orp-hygiene:report' then C.sent[#C.sent + 1] = data end end
+        S.CreateThread = function(fn) C.threads[#C.threads + 1] = { co = coroutine.create(fn), at = 0 } end
+        S.Wait = function(ms) coroutine.yield(ms) end
+        S.GetCurrentResourceName = function() return 'orp-hygiene' end
+        for _, n in ipairs({ 'RegisterNetEvent', 'TriggerEvent', 'SetTimeout', 'RegisterCommand', 'RegisterKeyMapping' }) do S[n] = function() end end
+        if new then S.GetPlayerStat = function(name) return stats[name] end end
+        for _, file in ipairs({ '/shared/hygiene.lua', '/client/main.lua' }) do
+            local f = assert(loadfile(dir .. file))
+            setfenv(f, S); f()
+        end
+        for now = 0, 13500, 250 do
+            stats.stamina = now <= 8000 and 100 - now / 8000 * 30 or math.min(100, stats.stamina + 2.5)   -- 30 spent, then back
+            if C.events.playerStatsChanged then C.events.playerStatsChanged(stats) end
+            for _, t in ipairs(C.threads) do
+                if t.at <= now and coroutine.status(t.co) == 'suspended' then
+                    local ok, ms = coroutine.resume(t.co)
+                    if ok and ms then t.at = now + ms end
+                end
+            end
+        end
+        return C.sent[1], C.events.playerStatsChanged ~= nil
+    end
+    local a, listensA = report(true)
+    local b, listensB = report(false)
+    check(not listensA and listensB, 'client: with GetPlayerStat it does not listen to the stats, with an older Day8 it does')
+    check(a and b and math.abs(b.exert - 0.5) < 0.001 and math.abs(a.exert - 0.5) <= 0.5 * 0.5 / 8 + 0.001 and a.temp == 50 and b.temp == 50,
+        ('client: the same exertion and temperature either way (%s, %s)'):format(tostring(a and a.exert), tostring(b and b.exert)))
+end
+
 -- An old config.lua with the wash key K (the phone's key): no wash key, one line in the server log; another key stays.
 do
     local function clientKeys(wash)

@@ -65,16 +65,29 @@ local function cvar(name)
     return nil
 end
 
-AddEventHandler('playerStatsChanged', function(s)
-    if type(s) ~= 'table' then return end
-    local st = tonumber(s.stamina)
-    if tonumber(s.maxStamina) and s.maxStamina > 0 then maxStamina = s.maxStamina end
-    if st then
-        if lastStamina and st < lastStamina then spent = spent + (lastStamina - st) end
-        lastStamina = st
+-- Two numbers of the player are enough here. A Day8 with GetPlayerStat gives them one by one; the event makes a table of
+-- every stat, up to four times a second while the player runs. An older Day8 has only the event.
+local getStat = rawget(_G, 'GetPlayerStat')
+
+local function stamina(st)
+    if not st then return end
+    if lastStamina and st < lastStamina then spent = spent + (lastStamina - st) end
+    lastStamina = st
+end
+
+if getStat then CreateThread(function()
+    while true do
+        Wait(500)
+        stamina(getStat('stamina'))
     end
+end) end
+
+if not getStat then AddEventHandler('playerStatsChanged', function(s)
+    if type(s) ~= 'table' then return end
+    if tonumber(s.maxStamina) and s.maxStamina > 0 then maxStamina = s.maxStamina end
+    stamina(tonumber(s.stamina))
     if tonumber(s.temperature) then temp = s.temperature end
-end)
+end) end
 
 CreateThread(function()
     Wait(3000)
@@ -83,6 +96,11 @@ CreateThread(function()
         local every = math.max(2, tonumber(Config.TickSeconds) or 10)
         Wait(math.floor(every * 1000))
         if Config.Enabled ~= false then
+            if getStat then
+                local max = getStat('maxStamina')
+                if max and max > 0 then maxStamina = max end
+                temp = getStat('temperature') or temp
+            end
             -- Using half the stamina bar within one round counts as full exertion.
             local exert = spent / math.max(1, maxStamina * 0.5)
             spent = 0
