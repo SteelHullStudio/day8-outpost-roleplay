@@ -5,6 +5,9 @@ Railways = {
     fleet = {},
     activeTrains = {},
     trainLastPos = {},
+    trainCrew = {},
+    tickets = {},
+    dynamicStations = {},
     contracts = {},
     driverRoutes = {},
     driverCooldown = {},
@@ -18,9 +21,24 @@ Railways = {
     alertCooldown = {},
 }
 
--- Wear belongs to a locomotive, not to a train number: trains join, split and get other numbers, a car's id stays.
--- trainCondition[train] reads the worst locomotive of the train and writes to all of them.
 Railways.carCondition = {}
+
+local DEFAULT_LOCOS = {
+    { type = 'shunter',     label = 'Diesel Shunter',        price = 12000, maxFuel = 1000, startFuel = 500, minGrade = 0, wearScale = 1.00 },
+    { type = 'railcar',     label = 'Armored Motor Railbus', price = 8500,  maxFuel = 500,  startFuel = 250, minGrade = 0, wearScale = 0.85, passenger = true, storage = true },
+    { type = 'freightloco', label = 'Heavy Freight Loco',    price = 28000, maxFuel = 1800, startFuel = 900, minGrade = 2, wearScale = 0.80, heavy = true },
+}
+
+local DEFAULT_WAGONS = {
+    { type = 'minecart',    label = 'Mine Cart (16 slots)',          price = 2500,  minGrade = 0, storage = true, role = 'bulk' },
+    { type = 'flatbed',     label = 'Flatbed Wagon (36 slots)',      price = 4800,  minGrade = 0, storage = true, role = 'flatbed' },
+    { type = 'boxcar',      label = 'Freight Boxcar (48 slots)',     price = 6500,  minGrade = 1, storage = true, role = 'boxcar' },
+    { type = 'tanker',      label = 'Fuel Tanker (32 slots)',        price = 7200,  minGrade = 1, storage = true, role = 'tanker' },
+    { type = 'passenger',   label = 'Passenger Coach (6 seats)',     price = 7500,  minGrade = 1, storage = true, role = 'passenger', passenger = true },
+    { type = 'caboose',     label = 'Observation Caboose (4 seats)', price = 8800,  minGrade = 1, storage = true, role = 'caboose',   passenger = true, caboose = true },
+    { type = 'gunwagon',    label = 'Armored Gun Wagon (7.62mm)',    price = 14000, minGrade = 2, storage = true, role = 'armed',     armed = true, escortPermit = true },
+    { type = 'cannonwagon', label = 'Heavy Rail Cannon (105mm HE)',  price = 22000, minGrade = 3, storage = true, role = 'armed',     armed = true, escortPermit = true },
+}
 
 local function locosOf(trainId)
     local live = GetTrain(tonumber(trainId) or -1)
@@ -66,13 +84,120 @@ function Railways.d8Call(fn, ...)
     return a, b, c
 end
 
--- The cars of a train with what d8-rails knows of them (meta.orpFleetId: the fleet unit they belong to).
+function Railways.availableD8Cars()
+    local defs = Railways.d8Call('GetCarDefinitions')
+    if type(defs) ~= 'table' or next(defs) == nil then return nil end
+    local map = {}
+    for k, v in pairs(defs) do
+        if type(k) == 'string' then map[k] = true end
+        if type(v) == 'table' and type(v.name) == 'string' then map[v.name] = true end
+    end
+    return next(map) ~= nil and map or nil
+end
+
+function Railways.locoCatalog()
+    local rs = Config.RollingStock or {}
+    local src = (type(rs.Locomotives) == 'table' and #rs.Locomotives > 0) and rs.Locomotives or DEFAULT_LOCOS
+    local avail = Railways.availableD8Cars()
+    local out = {}
+    for _, item in ipairs(src) do
+        if not avail or avail[item.type] then
+            local copy = {}
+            for k, v in pairs(item) do copy[k] = v end
+            if copy.type == 'shunter' and rs.ShunterPrice and src == DEFAULT_LOCOS then copy.price = rs.ShunterPrice end
+            out[#out + 1] = copy
+        end
+    end
+    if #out == 0 then out[1] = DEFAULT_LOCOS[1] end
+    return out
+end
+
+function Railways.wagonCatalog()
+    local rs = Config.RollingStock or {}
+    local src = (type(rs.Wagons) == 'table' and #rs.Wagons > 0) and rs.Wagons or DEFAULT_WAGONS
+    local avail = Railways.availableD8Cars()
+    local out = {}
+    for _, item in ipairs(src) do
+        if not avail or avail[item.type] then
+            local copy = {}
+            for k, v in pairs(item) do copy[k] = v end
+            if copy.type == 'minecart' and rs.MineCartPrice and src == DEFAULT_WAGONS then copy.price = rs.MineCartPrice end
+            out[#out + 1] = copy
+        end
+    end
+    if #out == 0 then out[1] = DEFAULT_WAGONS[1] end
+    return out
+end
+
+function Railways.locoDef(carType)
+    for _, item in ipairs(Railways.locoCatalog()) do
+        if item.type == carType then return item end
+    end
+    for _, item in ipairs(DEFAULT_LOCOS) do
+        if item.type == carType then return item end
+    end
+    return DEFAULT_LOCOS[1]
+end
+
+function Railways.wagonDef(carType)
+    for _, item in ipairs(Railways.wagonCatalog()) do
+        if item.type == carType then return item end
+    end
+    for _, item in ipairs(DEFAULT_WAGONS) do
+        if item.type == carType then return item end
+    end
+    return nil
+end
+
+function Railways.isStorageCarType(carType)
+    if carType == 'minecart' or carType == 'flatbed' or carType == 'boxcar' or carType == 'tanker'
+        or carType == 'passenger' or carType == 'caboose' or carType == 'gunwagon' or carType == 'cannonwagon'
+        or carType == 'railcar' then
+        return true
+    end
+    local w = Railways.wagonDef(carType)
+    if w and w.storage ~= false then return true end
+    local l = Railways.locoDef(carType)
+    return l ~= nil and l.type == carType and l.storage == true
+end
+
+function Railways.isArmedCarType(carType)
+    if carType == 'gunwagon' or carType == 'cannonwagon' then return true end
+    local w = Railways.wagonDef(carType)
+    return w ~= nil and w.armed == true
+end
+
+function Railways.isPassengerCarType(carType)
+    if carType == 'passenger' or carType == 'caboose' or carType == 'railcar' then return true end
+    local w = Railways.wagonDef(carType)
+    if w and w.passenger == true then return true end
+    local l = Railways.locoDef(carType)
+    return l ~= nil and l.type == carType and l.passenger == true
+end
+
+function Railways.consistSummary(consist)
+    if type(consist) ~= 'table' or #consist == 0 then return 'shunter' end
+    local order, counts = {}, {}
+    for _, car in ipairs(consist) do
+        local ty = type(car) == 'table' and (car.type or 'car') or tostring(car)
+        if not counts[ty] then
+            counts[ty] = 0
+            order[#order + 1] = ty
+        end
+        counts[ty] = counts[ty] + 1
+    end
+    local parts = {}
+    for _, ty in ipairs(order) do
+        parts[#parts + 1] = counts[ty] > 1 and (tostring(counts[ty]) .. 'x ' .. ty) or ty
+    end
+    return table.concat(parts, ' + ')
+end
+
 function Railways.trainCars(trainId)
     local cars = Railways.d8Call('GetTrainCars', trainId)
     return type(cars) == 'table' and cars or {}
 end
 
--- Where the cars of the fleet are now: unit id -> { train = the train with its locomotive, cars = { { id, train, ... } } }.
 function Railways.fleetOnTrack()
     local out = {}
     for _, tid in ipairs(GetTrains() or {}) do
@@ -90,8 +215,6 @@ function Railways.fleetOnTrack()
     return out
 end
 
--- Which train every unit is in, after trains joined, split, were stored or removed. A number left over from before a
--- server restart, which may be someone else's train by now, is dropped here too.
 function Railways.syncFleet()
     local at = Railways.fleetOnTrack()
     Railways.activeTrains = {}
@@ -116,9 +239,6 @@ function Railways.syncFleet()
     return at
 end
 
--- The condition and the fuel of each unit in a train go to the fleet list, which outlives the train: a server restart
--- takes depot trains off the track, and what was paid at the pump must not go with them. Coupled locomotives count
--- their tanks together, so each unit gets its share.
 function Railways.saveConditions(trainId)
     local cars, locos = Railways.trainCars(trainId), 0
     for _, c in ipairs(cars) do if c.loco then locos = locos + 1 end end
@@ -138,6 +258,98 @@ function Railways.saveConditions(trainId)
             end
         end
     end
+end
+
+function Railways.setCrewMember(trainId, role, source, joined, carIndex)
+    if not trainId or not source then return end
+    if not joined then
+        for tid, rec in pairs(Railways.trainCrew) do
+            if not trainId or tid == trainId then
+                if rec.gunners then rec.gunners[source] = nil end
+                if rec.passengers then rec.passengers[source] = nil end
+                if next(rec.gunners or {}) == nil and next(rec.passengers or {}) == nil then
+                    Railways.trainCrew[tid] = nil
+                end
+            end
+        end
+        return
+    end
+    for tid, rec in pairs(Railways.trainCrew) do
+        if rec.gunners then rec.gunners[source] = nil end
+        if rec.passengers then rec.passengers[source] = nil end
+    end
+    local rec = Railways.trainCrew[trainId] or { gunners = {}, passengers = {} }
+    Railways.trainCrew[trainId] = rec
+    if role == 'gunner' then
+        rec.gunners[source] = tonumber(carIndex) or true
+    else
+        rec.passengers[source] = tonumber(carIndex) or true
+    end
+end
+
+function Railways.clearCrewForPlayer(source)
+    if not source then return end
+    for tid, rec in pairs(Railways.trainCrew) do
+        if rec.gunners then rec.gunners[source] = nil end
+        if rec.passengers then rec.passengers[source] = nil end
+        if next(rec.gunners or {}) == nil and next(rec.passengers or {}) == nil then
+            Railways.trainCrew[tid] = nil
+        end
+    end
+end
+
+function Railways.getTrainCrew(trainId)
+    local rec = Railways.trainCrew[trainId]
+    local gunners, passengers = {}, {}
+    if type(rec) == 'table' then
+        for src in pairs(rec.gunners or {}) do
+            if GetPlayer(src) then gunners[#gunners + 1] = src else rec.gunners[src] = nil end
+        end
+        for src in pairs(rec.passengers or {}) do
+            if GetPlayer(src) then passengers[#passengers + 1] = src else rec.passengers[src] = nil end
+        end
+    end
+    return gunners, passengers
+end
+
+function Railways.getStats(charId)
+    local base = { deliveries = 0, routeStops = 0, onTimeStreak = 0, bestStreak = 0, totalKm = 0, totalEarned = 0, escortRuns = 0 }
+    if not charId then return base end
+    local saved = GetPlayerData and GetPlayerData(charId, 'orp_railways_stats')
+    if type(saved) == 'table' then
+        for k, v in pairs(base) do base[k] = tonumber(saved[k]) or v end
+    end
+    return base
+end
+
+function Railways.recordRunStats(charId, kind, km, earned, onTime)
+    if not charId or not SetPlayerData then return Railways.getStats(charId) end
+    local st = Railways.getStats(charId)
+    if kind == 'contract' then
+        st.deliveries = st.deliveries + 1
+    elseif kind == 'route' then
+        st.routeStops = st.routeStops + 1
+    elseif kind == 'escort' then
+        st.escortRuns = st.escortRuns + 1
+    end
+    st.totalKm = math.floor((st.totalKm + (tonumber(km) or 0)) * 10 + 0.5) / 10
+    st.totalEarned = st.totalEarned + math.floor(tonumber(earned) or 0)
+    if onTime == true then
+        st.onTimeStreak = st.onTimeStreak + 1
+        if st.onTimeStreak > st.bestStreak then st.bestStreak = st.onTimeStreak end
+    elseif onTime == false then
+        st.onTimeStreak = 0
+    end
+    SetPlayerData(charId, 'orp_railways_stats', st)
+    return st
+end
+
+function Railways.streakBonusPercent(charId)
+    local st = Railways.getStats(charId)
+    local cc = Config.Career or {}
+    local step = tonumber(cc.StreakStepPercent) or 5
+    local cap = tonumber(cc.MaxStreakBonusPercent) or 25
+    return math.min(cap, math.max(0, (st.onTimeStreak or 0) * step))
 end
 
 function Railways.charId(player)
@@ -338,8 +550,72 @@ function Railways.payPlayer(player, amount, reason, societyPercent)
     return true
 end
 
+function Railways.paySociety(amount, reason)
+    amount = math.floor(tonumber(amount) or 0)
+    if amount <= 0 then return false end
+    local c = Railways.core()
+    if not c then return false end
+    pcall(function() c:AddSocietyMoney(Config.Job or 'railways', amount, reason or 'railways') end)
+    return true
+end
+
+function Railways.refreshDynamicStations()
+    if Config.DiscoverD8Stations == false then
+        Railways.dynamicStations = {}
+        return
+    end
+    local out = {}
+    local function existsNear(pos)
+        for _, st in ipairs(Config.Stations or {}) do
+            if st.pos and Railways.dist2d(st.pos, pos) <= 60.0 then return true end
+        end
+        for _, st in ipairs(out) do
+            if st.pos and Railways.dist2d(st.pos, pos) <= 60.0 then return true end
+        end
+        return false
+    end
+    local d8Stations = Railways.d8Call('GetStations')
+    if type(d8Stations) == 'table' then
+        for _, st in ipairs(d8Stations) do
+            local p = st.pos or st.position
+            if type(p) == 'table' and p.x and p.z and not existsNear(p) then
+                out[#out + 1] = {
+                    id = 'd8st_' .. tostring(st.id or #out + 1),
+                    label = tostring(st.name or ('Rail Station #' .. tostring(st.id or #out + 1))),
+                    pos = { x = p.x, y = p.y or 62, z = p.z },
+                    radius = 14.0,
+                    dynamic = true,
+                }
+            end
+        end
+    end
+    local worldLine = Railways.d8Call('GetWorldRailway')
+    if type(worldLine) == 'table' and type(worldLine.stations) == 'table' then
+        for idx, st in ipairs(worldLine.stations) do
+            local p = st.pos or (st.x and st.z and { x = st.x, y = st.y or 62, z = st.z })
+            if type(p) == 'table' and not existsNear(p) then
+                out[#out + 1] = {
+                    id = 'worldst_' .. tostring(idx),
+                    label = tostring(st.name or ('Mainline Station #' .. tostring(idx))),
+                    pos = { x = p.x, y = p.y or 62, z = p.z },
+                    radius = 16.0,
+                    dynamic = true,
+                }
+            end
+        end
+    end
+    Railways.dynamicStations = out
+end
+
+function Railways.allStations()
+    local list = {}
+    for _, st in ipairs(Config.Stations or {}) do list[#list + 1] = st end
+    for _, st in ipairs(Railways.dynamicStations or {}) do list[#list + 1] = st end
+    return list
+end
+
 function Railways.getStation(stationId)
-    for _, st in ipairs(Config.Stations or {}) do
+    for _, st in ipairs(Railways.allStations()) do
         if st.id == stationId then return st end
     end
     return nil
@@ -382,7 +658,6 @@ function Railways.saveAll(force)
         })
         Railways.dirty.contracts = nil
     end
-    -- Scheduled routes only live in memory; an ensure keeps them through this key (read once by the next start).
     if force then
         SetResourceKvp('orp_railways:routes', { routes = Railways.driverRoutes, cooldown = Railways.driverCooldown })
     end
@@ -404,8 +679,7 @@ function Railways.loadAll()
         if type(c.items) == 'table' then Railways.contracts = c.items end
     end
 
-    -- Trains spawned from the fleet stay on the network (d8-rails) through an ensure of this resource: track them
-    -- again, so their condition and fuel keep belonging to the fleet unit instead of starting fresh.
+    Railways.refreshDynamicStations()
     Railways.syncFleet()
     Railways.checkContracts()
 

@@ -25,7 +25,6 @@ local function pruneExpiredContracts()
     if changed then Railways.markDirty('contracts') end
 end
 
--- The cars a contract's cargo is in, wherever they are now: { { id, train, index, type } }, and how many are gone.
 local function contractCars(c)
     local want, out = {}, {}
     for _, id in ipairs(type(c.cars) == 'table' and c.cars or {}) do want[id] = true end
@@ -45,34 +44,79 @@ local function freightOf(car, contractId)
     return nil
 end
 
--- Puts the cargo of a contract in its cars, or takes it out. What others keep in the same carts stays.
 local function setFreight(c, loaded)
     local cars = contractCars(c)
     local kg = loaded and (c.weightKg or 0) / math.max(1, #(c.cars or {})) or 0
     for _, car in ipairs(cars) do
-        if car.type == 'minecart' then
+        if Railways.isStorageCarType(car.type) then
             local items = {}
             for _, it in ipairs(Railways.d8Call('GetCartStorage', car.train, car.index) or {}) do
                 if type(it) == 'table' and not (it.orpFreight == c.id or it.orpFreight == true) then items[#items + 1] = it end
             end
             if loaded and c.cargoItem then
-                items[#items + 1] = { name = c.cargoItem, count = math.max(1, math.floor((c.units or 1) / #c.cars)), quality = 1, orpFreight = c.id, save = false }
+                items[#items + 1] = { name = c.cargoItem, count = math.max(1, math.floor((c.units or 1) / math.max(1, #c.cars))), quality = 1, orpFreight = c.id, save = false }
             end
             Railways.d8Call('SetCartStorage', car.train, car.index, items)
         end
-        if loaded or car.type ~= 'minecart' then SetTrainCargo(car.train, car.index, kg) end
+        if loaded or not Railways.isStorageCarType(car.type) then SetTrainCargo(car.train, car.index, kg) end
     end
 end
 
--- The train a contract is on: the one with all its cargo, or nil and how many cars are missing from `trainId`.
 local function carriesContract(c, trainId)
-    if type(c.cars) ~= 'table' then return c.trainId == trainId, 0 end -- taken before cars were remembered
+    if type(c.cars) ~= 'table' then return c.trainId == trainId, 0 end
     local here = 0
     for _, car in ipairs((contractCars(c))) do if car.train == trainId then here = here + 1 end end
     return here == #c.cars, #c.cars - here
 end
 
--- After trains joined or split: contracts and routes get the number their train has now, the cargo its weight.
+local function inspectConsist(live)
+    local info = { armed = false, caboose = false, passenger = false, cargoWagons = 0, types = {} }
+    for _, car in ipairs(live and live.cars or {}) do
+        local ty = car.type or ''
+        info.types[ty] = (info.types[ty] or 0) + 1
+        if Railways.isArmedCarType(ty) then info.armed = true end
+        if ty == 'caboose' then info.caboose = true end
+        if Railways.isPassengerCarType(ty) then info.passenger = true end
+        if not car.loco and Railways.isStorageCarType(ty) then info.cargoWagons = info.cargoWagons + 1 end
+    end
+    return info
+end
+
+local function payEscortAndCrew(trainId, driverCharId, basePay, label, km)
+    local cc = Config.Crew or {}
+    local gunPct = tonumber(cc.GunnerSharePercent) or 30
+    local crewPct = tonumber(cc.CrewSharePercent) or 20
+    local gunners, passengers = Railways.getTrainCrew(trainId)
+    local paid = {}
+    local crewCount = 0
+
+    for _, src in ipairs(gunners) do
+        local cid = Railways.charId(src)
+        if cid and cid ~= driverCharId and not paid[cid] then
+            paid[cid] = true
+            local share = math.max(50, math.floor(basePay * gunPct / 100))
+            Railways.payPlayer(cid, share, 'rail escort ' .. label, 0)
+            Railways.recordRunStats(cid, 'escort', km, share, nil)
+            Railways.notify(src, ('Armed escort payout for %s: %s!'):format(label, Railways.moneyStr(share)), 'success')
+            crewCount = crewCount + 1
+        end
+    end
+
+    for _, src in ipairs(passengers) do
+        local cid = Railways.charId(src)
+        if cid and cid ~= driverCharId and not paid[cid] and Railways.isOnDuty(src) then
+            paid[cid] = true
+            local share = math.max(35, math.floor(basePay * crewPct / 100))
+            Railways.payPlayer(cid, share, 'rail crew ' .. label, 0)
+            Railways.recordRunStats(cid, 'escort', km, share, nil)
+            Railways.notify(src, ('Railway crew assist payout for %s: %s!'):format(label, Railways.moneyStr(share)), 'success')
+            crewCount = crewCount + 1
+        end
+    end
+
+    return crewCount, #passengers
+end
+
 function Railways.followTrains(a, b)
     for _, c in pairs(Railways.contracts) do
         if c.status == 'active' and type(c.cars) == 'table' then
@@ -93,14 +137,13 @@ function Railways.followTrains(a, b)
     end
 end
 
--- A contract whose cargo is no longer on any train (the server was restarted) goes back to the board.
 function Railways.checkContracts()
     for _, c in pairs(Railways.contracts) do
         if type(c) == 'table' and c.status == 'active' and type(c.cars) == 'table' then
             local cars = contractCars(c)
             local lost = #cars < #c.cars
             for _, car in ipairs(cars) do
-                if car.type == 'minecart' and c.cargoItem and not freightOf(car, c.id) then lost = true end
+                if Railways.isStorageCarType(car.type) and c.cargoItem and not freightOf(car, c.id) then lost = true end
             end
             if lost then
                 c.status, c.driver, c.driverName, c.trainId, c.cars, c.acceptedAt, c.dueAt = 'open', nil, nil, nil, nil, nil, nil
@@ -115,8 +158,9 @@ function Railways.clearContractFreight(c)
 end
 
 function Railways.registerStationMarkers()
+    Railways.refreshDynamicStations()
     local radius = Config.StationTrackRadius or 18.0
-    for _, st in ipairs(Config.Stations or {}) do
+    for _, st in ipairs(Railways.allStations()) do
         if not Railways.stationMarkers[st.id] and st.pos then
             local tp = FindTrack(vector3(st.pos.x, st.pos.y, st.pos.z), radius)
             if tp then
@@ -131,6 +175,29 @@ function Railways.registerStationMarkers()
             end
         end
     end
+end
+
+function Railways.buyPassengerTicket(source)
+    local id = Railways.charId(source)
+    if not id then return false, 'unknown character' end
+    local cc = Config.Crew or {}
+    local price = tonumber(cc.TicketPrice) or 75
+    local mins = tonumber(cc.TicketMinutes) or 30
+    local now = os.time()
+    local cur = Railways.tickets[id]
+    if cur and cur.expiresAt and cur.expiresAt > now then
+        local left = math.max(1, math.ceil((cur.expiresAt - now) / 60))
+        return false, ('you already hold a valid rail ticket (%d min left)'):format(left)
+    end
+    local ok, err = Railways.chargePlayer(source, price, 'rail passenger ticket', false)
+    if not ok then return false, err end
+    Railways.tickets[id] = { issuedAt = now, expiresAt = now + mins * 60, holder = Railways.nameOf(id) }
+    Railways.paySociety(price, 'rail ticket ' .. Railways.nameOf(id))
+    Railways.log('money', ('%s bought a rail passenger ticket for %s'):format(Railways.nameOf(id), Railways.moneyStr(price)))
+    if Railways.broadcastDispatchAlert then
+        Railways.broadcastDispatchAlert(('Passenger %s purchased a rail ticket and is waiting at a station.'):format(Railways.nameOf(id)))
+    end
+    return true, ('Purchased a %d-minute passenger rail ticket for %s. Board any passenger coach, caboose, or railbus with F.'):format(mins, Railways.moneyStr(price))
 end
 
 function Railways.createFreightContract(spec)
@@ -157,7 +224,7 @@ function Railways.createFreightContract(spec)
     local units = math.max(1, math.floor(tonumber(spec.units) or 15))
     local weightKg = tonumber(spec.weightKg) or (units * (fc.CargoKgPerUnit or 45))
     local rawPay = tonumber(spec.pay) or math.floor(180 + 150 * km)
-    local pay = math.max(fc.MinPay or 150, math.min(fc.MaxPay or 15000, math.floor(rawPay)))
+    local pay = math.max(fc.MinPay or 150, math.min(fc.MaxPay or 25000, math.floor(rawPay)))
     local targetSec = tonumber(spec.deadlineSec) or math.floor(km * (fc.TargetSecPerKm or 135) + (fc.ExtraTargetSec or 90))
     local expiryMin = tonumber(spec.expiryMinutes) or fc.DefaultExpiryMinutes or 45
 
@@ -173,6 +240,8 @@ function Railways.createFreightContract(spec)
         cargoType = tostring(spec.cargoType or 'freight'),
         cargoLabel = tostring(spec.cargoLabel or 'General Freight'),
         cargoItem = spec.cargoItem or 'resourceWood',
+        preferredWagon = spec.preferredWagon,
+        requiredWagon = spec.requiredWagon,
         units = units,
         weightKg = weightKg,
         distance = math.floor(dist),
@@ -199,18 +268,28 @@ end
 
 function Railways.seedAutoContracts()
     pruneExpiredContracts()
-    local stations = Config.Stations or {}
+    local stations = Railways.allStations()
     local cargos = (Config.Freight and Config.Freight.StandardCargos) or {}
     if #stations < 2 or #cargos == 0 then return end
 
-    local want = (Config.Freight and Config.Freight.AutoGenerateCount) or 5
+    local avail = Railways.availableD8Cars()
+    local hasArmed = (not avail) or avail.gunwagon or avail.cannonwagon
+    local pool = {}
+    for _, cargo in ipairs(cargos) do
+        if cargo.requiredWagon ~= 'armed' or hasArmed then
+            pool[#pool + 1] = cargo
+        end
+    end
+    if #pool == 0 then pool = cargos end
+
+    local want = (Config.Freight and Config.Freight.AutoGenerateCount) or 6
     local attempts = 0
-    while countOpenContracts() < want and attempts < 20 do
+    while countOpenContracts() < want and attempts < 24 do
         attempts = attempts + 1
         local a = stations[math.random(#stations)]
         local b = stations[math.random(#stations)]
         if a and b and a.id ~= b.id then
-            local cargo = cargos[math.random(#cargos)]
+            local cargo = pool[math.random(#pool)]
             local dist = Railways.dist2d(a.pos, b.pos)
             local km = dist / 1000.0
             local pay = math.floor((cargo.basePay or 180) + (cargo.payPerKm or 140) * km)
@@ -220,9 +299,11 @@ function Railways.seedAutoContracts()
                 cargoType = cargo.type,
                 cargoLabel = cargo.label,
                 cargoItem = cargo.item,
+                preferredWagon = cargo.preferredWagon,
+                requiredWagon = cargo.requiredWagon,
                 units = cargo.units or 20,
                 pay = pay,
-                issuer = 'Navezgane Freight Exchange',
+                issuer = cargo.requiredWagon == 'armed' and 'Wasteland Security Convoy' or 'Navezgane Freight Exchange',
             })
         end
     end
@@ -266,6 +347,18 @@ function Railways.acceptContract(source, contractId, trainId)
     local live = GetTrain(tid)
     if not live or not live.front then return false, 'train not found' end
 
+    local cinfo = inspectConsist(live)
+    if c.requiredWagon == 'armed' then
+        if not cinfo.armed then
+            return false, 'this armed convoy requires a Gun Wagon or Heavy Rail Cannon Wagon coupled to the train'
+        end
+        local esc = Config.Licenses and Config.Licenses.Escort
+        local j = Railways.getJob(source)
+        if esc and esc.requiredForArmed and not Railways.hasLicense(source, esc.id) and not j.boss then
+            return false, 'this armed convoy requires an ' .. (esc.label or 'Armored rail escort permit')
+        end
+    end
+
     local origin = Railways.getStation(c.origin)
     if origin and Railways.dist3(live.front, origin.pos) > math.max(45.0, (origin.radius or 12.0) * 3.0) then
         return false, ('move Train #%d closer to %s to load cargo'):format(tid, origin.label)
@@ -278,9 +371,17 @@ function Railways.acceptContract(source, contractId, trainId)
     c.acceptedAt = os.time()
     c.dueAt = c.acceptedAt + (c.targetSec or 300)
 
-    -- the cargo goes in the carts; a locomotive alone carries it itself
     c.cars = {}
-    for _, car in ipairs(live.cars or {}) do if car.id and not car.loco then c.cars[#c.cars + 1] = car.id end end
+    for _, car in ipairs(live.cars or {}) do
+        if car.id and not car.loco and Railways.isStorageCarType(car.type) then
+            c.cars[#c.cars + 1] = car.id
+        end
+    end
+    if #c.cars == 0 then
+        for _, car in ipairs(live.cars or {}) do
+            if car.id and not car.loco then c.cars[#c.cars + 1] = car.id end
+        end
+    end
     if #c.cars == 0 and live.cars and live.cars[1] and live.cars[1].id then c.cars[1] = live.cars[1].id end
     setFreight(c, true)
     Railways.markDirty('contracts')
@@ -290,11 +391,16 @@ function Railways.acceptContract(source, contractId, trainId)
         TriggerClientEvent('orp-railways:waypoint', source, dest.pos, dest.label)
     end
 
+    local notes = {}
+    if c.preferredWagon and cinfo.types[c.preferredWagon] then notes[#notes + 1] = 'matched wagon bonus' end
+    if cinfo.caboose then notes[#notes + 1] = 'caboose bonus' end
+    local noteStr = #notes > 0 and (' [' .. table.concat(notes, ', ') .. ']') or ''
+
     Railways.log('job', ('%s accepted contract #%d (%s -> %s, %s x%d) on Train #%d'):format(
         c.driverName, c.id, c.originLabel, c.destinationLabel, c.cargoLabel, c.units, tid
     ))
-    return true, ('Loaded %s x%d (%d kg). Deliver to %s within %d min.'):format(
-        c.cargoLabel, c.units, math.floor(c.weightKg), c.destinationLabel, math.max(1, math.floor((c.targetSec or 300) / 60))
+    return true, ('Loaded %s x%d (%d kg)%s. Deliver to %s within %d min.'):format(
+        c.cargoLabel, c.units, math.floor(c.weightKg), noteStr, c.destinationLabel, math.max(1, math.floor((c.targetSec or 300) / 60))
     )
 end
 
@@ -360,6 +466,7 @@ function Railways.startScheduledRoute(source, routeId, trainId)
     Railways.driverRoutes[id] = {
         routeId = route.id,
         label = route.label,
+        kind = route.kind or 'freight',
         stations = route.stations,
         legIndex = 2,
         trainId = tid,
@@ -372,7 +479,7 @@ function Railways.startScheduledRoute(source, routeId, trainId)
     if nextSt.pos then
         TriggerClientEvent('orp-railways:waypoint', source, nextSt.pos, nextSt.label)
     end
-    return true, ('Started route %s. Next stop: %s.'):format(route.label, nextSt.label)
+    return true, ('Started %s route %s. Next stop: %s.'):format(route.kind == 'passenger' and 'passenger' or 'freight', route.label, nextSt.label)
 end
 
 function Railways.cancelScheduledRoute(source)
@@ -399,12 +506,16 @@ function Railways.settleArrival(trainId, stationId, explicitSource)
     end
     if not charId then return false, 'no driver assigned to this train' end
 
+    local live = GetTrain(trainId)
+    local cinfo = inspectConsist(live)
     local now = os.time()
+    local fc = Config.Freight or {}
+
     local c = Railways.getActiveContractForDriver(charId)
     local carries, missing = false, 0
     if c and c.destination == stationId then carries, missing = carriesContract(c, trainId) end
     if c and c.destination == stationId and not carries and missing > 0 and missing < #c.cars then
-        return false, ('%d of %d carts with the cargo are not in this train'):format(missing, #c.cars)
+        return false, ('%d of %d wagons with the cargo are not in this train'):format(missing, #c.cars)
     end
     if c and carries then
         local took = math.max(1, now - (c.acceptedAt or now))
@@ -414,13 +525,45 @@ function Railways.settleArrival(trainId, stationId, explicitSource)
         end
 
         local onTime = (not c.dueAt) or (now <= c.dueAt)
-        local bonusPct = onTime and ((Config.Freight and Config.Freight.OnTimeBonusPercent) or 20) or 0
+        local bonusPct = 0
+        local bonusParts = {}
+        if onTime then
+            local ot = tonumber(fc.OnTimeBonusPercent) or 20
+            bonusPct = bonusPct + ot
+            bonusParts[#bonusParts + 1] = ('+%d%% on-time'):format(ot)
+            local stPct = Railways.streakBonusPercent(charId)
+            if stPct > 0 then
+                bonusPct = bonusPct + stPct
+                bonusParts[#bonusParts + 1] = ('+%d%% streak'):format(stPct)
+            end
+        end
+        if c.preferredWagon and cinfo.types[c.preferredWagon] then
+            local mw = tonumber(fc.MatchedWagonBonusPercent) or 20
+            bonusPct = bonusPct + mw
+            bonusParts[#bonusParts + 1] = ('+%d%% %s'):format(mw, c.preferredWagon)
+        end
+        if cinfo.caboose then
+            local cb = tonumber(fc.CabooseBonusPercent) or 10
+            bonusPct = bonusPct + cb
+            bonusParts[#bonusParts + 1] = ('+%d%% caboose'):format(cb)
+        end
+        if cinfo.cargoWagons > 1 then
+            local extra = math.min(tonumber(fc.MaxWagonScalePercent) or 20, (cinfo.cargoWagons - 1) * (tonumber(fc.ExtraWagonBonusPercent) or 5))
+            if extra > 0 then
+                bonusPct = bonusPct + extra
+                bonusParts[#bonusParts + 1] = ('+%d%% multi-wagon'):format(extra)
+            end
+        end
+
         local bonus = math.floor(c.pay * bonusPct / 100)
         local totalPay = c.pay + bonus
-        local socPct = (Config.Freight and Config.Freight.SocietyCutPercent) or 12
+        local socPct = fc.SocietyCutPercent or 12
+        local km = (c.distance or 0) / 1000.0
 
         setFreight(c, false)
         Railways.payPlayer(charId, totalPay, 'rail freight #' .. tostring(c.id), socPct)
+        Railways.recordRunStats(charId, 'contract', km, totalPay, onTime)
+        local crewPaid = payEscortAndCrew(trainId, charId, c.pay, c.cargoLabel, km)
 
         c.status = 'delivered'
         c.completedAt = now
@@ -444,20 +587,19 @@ function Railways.settleArrival(trainId, stationId, explicitSource)
             totalPay = totalPay,
             onTime = onTime,
             tookSec = took,
+            crewPaid = crewPaid,
             issuer = c.issuer,
             businessId = c.businessId,
             meta = c.meta,
         }
         TriggerEvent('orp-railways:contractDelivered', c.id, charId, payload)
 
-        Railways.log('job', ('%s delivered contract #%d to %s in %ds (%s, %s)'):format(
-            Railways.nameOf(charId), c.id, station.label, took, Railways.moneyStr(totalPay), onTime and 'on time' or 'late'
+        Railways.log('job', ('%s delivered contract #%d to %s in %ds (%s, %s, crew=%d)'):format(
+            Railways.nameOf(charId), c.id, station.label, took, Railways.moneyStr(totalPay), onTime and 'on time' or 'late', crewPaid
         ))
         if drvSource then
-            local msg = onTime
-                and ('Delivered %s to %s! Paid %s (includes %s on-time bonus).'):format(c.cargoLabel, station.label, Railways.moneyStr(totalPay), Railways.moneyStr(bonus))
-                or ('Delivered %s to %s! Paid %s.'):format(c.cargoLabel, station.label, Railways.moneyStr(totalPay))
-            Railways.notify(drvSource, msg, 'success')
+            local detail = #bonusParts > 0 and (' (' .. table.concat(bonusParts, ', ') .. ')') or ''
+            Railways.notify(drvSource, ('Delivered %s to %s! Paid %s%s.'):format(c.cargoLabel, station.label, Railways.moneyStr(totalPay), detail), 'success')
         end
         Railways.seedAutoContracts()
         return true, totalPay
@@ -474,14 +616,29 @@ function Railways.settleArrival(trainId, stationId, explicitSource)
         local km = (rt.legDistance or 500) / 1000.0
         local base = math.floor(((routeCfg and routeCfg.basePay) or 200) + ((routeCfg and routeCfg.payPerKm) or 140) * km)
         local onTime = (not rt.legDueAt) or (now <= rt.legDueAt)
-        local bonusPct = onTime and ((routeCfg and routeCfg.onTimeBonusPercent) or 25) or 0
+        local bonusPct = 0
+        if onTime then
+            bonusPct = bonusPct + ((routeCfg and routeCfg.onTimeBonusPercent) or 25)
+            bonusPct = bonusPct + Railways.streakBonusPercent(charId)
+        end
+        local cc = Config.Crew or {}
+        if rt.kind == 'passenger' and cinfo.passenger then
+            bonusPct = bonusPct + (tonumber(cc.PassengerCoachBonusPercent) or 20)
+        end
+        if cinfo.caboose then
+            bonusPct = bonusPct + (tonumber(fc.CabooseBonusPercent) or 10)
+        end
+
         local bonus = math.floor(base * bonusPct / 100)
-        local totalPay = base + bonus
-        local socPct = (Config.Freight and Config.Freight.SocietyCutPercent) or 12
+        local crewPaid, paxCount = payEscortAndCrew(trainId, charId, base, rt.label, km)
+        local fareBonus = (rt.kind == 'passenger' and paxCount > 0) and (paxCount * (tonumber(cc.PassengerFareBonus) or 120)) or 0
+        local totalPay = base + bonus + fareBonus
+        local socPct = fc.SocietyCutPercent or 12
 
         Railways.payPlayer(charId, totalPay, 'rail route ' .. rt.routeId, socPct)
-        Railways.log('job', ('%s reached %s on route %s (%s, %s)'):format(
-            Railways.nameOf(charId), station.label, rt.label, Railways.moneyStr(totalPay), onTime and 'on time' or 'late'
+        Railways.recordRunStats(charId, 'route', km, totalPay, onTime)
+        Railways.log('job', ('%s reached %s on route %s (%s, %s, pax=%d, crew=%d)'):format(
+            Railways.nameOf(charId), station.label, rt.label, Railways.moneyStr(totalPay), onTime and 'on time' or 'late', paxCount, crewPaid
         ))
 
         if rt.legIndex >= #rt.stations then
@@ -499,7 +656,7 @@ function Railways.settleArrival(trainId, stationId, explicitSource)
             rt.legStartedAt = now
             rt.legDueAt = now + nextTarget
             rt.legDistance = math.floor(nextDist)
-            rt.legMinSec = math.floor(nextDist / ((Config.Freight and Config.Freight.MaxDeliverySpeedMps) or 45.0))
+            rt.legMinSec = math.floor(nextDist / (fc.MaxDeliverySpeedMps or 45.0))
             if drvSource then
                 Railways.notify(drvSource, ('Stop %s cleared! Paid %s. Next: %s.'):format(station.label, Railways.moneyStr(totalPay), nextSt and nextSt.label or '?'), 'success')
                 if nextSt and nextSt.pos then
@@ -523,7 +680,7 @@ function Railways.deliverAtCurrentStation(source)
     end
 
     local bestSt, bestD = nil, 45.0
-    for _, st in ipairs(Config.Stations or {}) do
+    for _, st in ipairs(Railways.allStations()) do
         local d = Railways.dist3(live.front, st.pos)
         if d < bestD then bestSt, bestD = st, d end
     end

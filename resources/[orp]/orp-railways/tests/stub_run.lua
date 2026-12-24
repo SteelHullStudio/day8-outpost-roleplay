@@ -1,6 +1,3 @@
--- Stub test for orp-railways without a game: the panel keys, keys Day8 refuses, GPS through orp-map, the dispatcher
--- check behind the dispatch key and the page closing on its keys.
--- Run: luajit tests/stub_run.lua <resource dir>
 local dir = arg[1] or '.'
 local passes, failures = 0, 0
 
@@ -26,8 +23,6 @@ local function config()
     return env.Config
 end
 
--- Loads client/main.lua as Day8 would. RegisterKeyMapping throws on the keys Day8 reserves (F1, F8, Escape), or on
--- every key with refuseAll; CreateThread runs at once so the orp-target options are there to look at.
 local function loadClient(set, refuseAll)
     local C = { nui = {}, server = {}, net = {}, cmds = {}, keys = {}, events = {}, callbacks = {}, targets = {}, blocks = {}, prints = {} }
     local S = { pairs = pairs, ipairs = ipairs, type = type, tostring = tostring, tonumber = tonumber, string = string,
@@ -71,7 +66,141 @@ local function loadClient(set, refuseAll)
     return C
 end
 
--- 1. the keys run client commands that ask the server (a key cannot run a server command)
+local function loadFullServer()
+    local kvp, pdata, trains, storage, events, net, cmds, notes, clientEv = {}, {}, {}, {}, {}, {}, {}, {}, {}
+    local bank = { ['101'] = 200000, ['102'] = 5000, ['103'] = 5000 }
+    local society = { railways = 0 }
+    local jobs = {
+        [1] = { name = 'railways', grade = 3, boss = false, label = 'Railways', gradeLabel = 'Dispatcher', onDuty = true },
+        [2] = { name = 'railways', grade = 1, boss = false, label = 'Railways', gradeLabel = 'Train Driver', onDuty = true },
+        [3] = { name = 'unemployed', grade = 0, boss = false, label = 'Unemployed', gradeLabel = 'Citizen', onDuty = false },
+    }
+    local players = {
+        [1] = { id = '101', name = 'Alice', position = { x = 1230, y = 62, z = 540 } },
+        [2] = { id = '102', name = 'Bob', position = { x = 1230, y = 62, z = 540 } },
+        [3] = { id = '103', name = 'Charlie', position = { x = 1230, y = 62, z = 540 } },
+    }
+    local S = {
+        pairs = pairs, ipairs = ipairs, type = type, tostring = tostring, tonumber = tonumber, string = string,
+        table = table, pcall = pcall, error = error, rawget = rawget, math = math, next = next, os = os,
+        setmetatable = setmetatable, print = function() end,
+    }
+    S._G = S
+    S.Config = config()
+    S.GetCurrentResourceName = function() return 'orp-railways' end
+    S.vector3 = function(x, y, z) return { x = x, y = y, z = z } end
+    S.GetResourceKvp = function(k) return kvp[k] end
+    S.SetResourceKvp = function(k, v) kvp[k] = v end
+    S.DeleteResourceKvp = function(k) kvp[k] = nil end
+    S.GetPlayerData = function(id, k) return pdata[id] and pdata[id][k] end
+    S.SetPlayerData = function(id, k, v) pdata[id] = pdata[id] or {}; pdata[id][k] = v end
+    S.GetPlayer = function(src) return players[src] end
+    S.GetPlayers = function() return { 1, 2, 3 } end
+    S.GetPlayerCharacterId = function(src) return players[src] and players[src].id end
+    S.GetPlayerSteamId = function(src) return players[src] and ('Steam_' .. players[src].id) end
+    S.Notify = function(src, text, opts) notes[#notes + 1] = { src = src, text = text, kind = opts and opts.type } end
+    S.SendChatMessage = function(src, text) notes[#notes + 1] = { src = src, text = text } end
+    S.TriggerClientEvent = function(name, src, ...) clientEv[#clientEv + 1] = { name = name, src = src, args = { ... } } end
+    S.TriggerEvent = function() end
+    S.RegisterNetEvent = function(name, a, b) net[name] = b or a end
+    S.RegisterCommand = function(name, fn) cmds[name] = fn end
+    S.AddEventHandler = function(name, fn) events[name] = events[name] or {}; events[name][#events[name] + 1] = fn end
+    S.CreateThread = function() end
+    S.Wait = function() end
+    S.AddInteraction = function() end
+    S.GetTrains = function() local ks = {}; for k in pairs(trains) do ks[#ks + 1] = k end return ks end
+    S.GetTrain = function(tid) return trains[tid] end
+    S.GetTrainCarPosition = function(tid) local t = trains[tid]; return t and t.front end
+    S.SetTrainCargo = function(tid, idx, kg) if trains[tid] then trains[tid].cargo = trains[tid].cargo or {}; trains[tid].cargo[idx] = kg end end
+    S.SetTrainControl = function(tid, ctrl) if trains[tid] then trains[tid].lastCtrl = ctrl end end
+    S.RerailTrain = function(tid) if trains[tid] then trains[tid].derailed = false; return true end return false end
+    S.FindTrack = function(pos) return pos end
+    S.AddTrackMarker = function() return 1 end
+    S.GetTrackPieces = function() return {} end
+    local exp = {}
+    S.exports = setmetatable({}, {
+        __call = function(_, name, fn) exp[name] = fn end,
+        __index = function(_, name)
+            if name == 'orp-core' then
+                return {
+                    GetJob = function(_, src) return jobs[src] or { name = 'unemployed', grade = 0, boss = false } end,
+                    IsOnDuty = function(_, src) return jobs[src] and jobs[src].onDuty == true end,
+                    SetDuty = function(_, src, v) if jobs[src] then jobs[src].onDuty = v end return true end,
+                    GetCharacter = function(_, id) for _, p in pairs(players) do if p.id == id then return p end end return nil end,
+                    GetOnlinePlayers = function() local out = {}; for s, p in pairs(players) do out[#out + 1] = { source = s, id = p.id } end return out end,
+                    GetPlayersOnDuty = function() return { 1, 2 } end,
+                    HasLicense = function() return false end,
+                    AddLicense = function() return false end,
+                    RemoveLicense = function() return false end,
+                    RemoveMoney = function(_, p, _, amt)
+                        local id = type(p) == 'string' and p or (players[p] and players[p].id)
+                        if not id or (bank[id] or 0) < amt then return false end
+                        bank[id] = bank[id] - amt
+                        return true
+                    end,
+                    AddMoney = function(_, p, _, amt)
+                        local id = type(p) == 'string' and p or (players[p] and players[p].id)
+                        if id then bank[id] = (bank[id] or 0) + amt end
+                        return true
+                    end,
+                    AddSocietyMoney = function(_, job, amt) society[job] = (society[job] or 0) + amt return true end,
+                }
+            elseif name == 'd8-rails' then
+                return {
+                    GetCarDefinitions = function()
+                        return {
+                            shunter = { name = 'shunter' }, freightloco = { name = 'freightloco' }, railcar = { name = 'railcar' },
+                            minecart = { name = 'minecart' }, flatbed = { name = 'flatbed' }, boxcar = { name = 'boxcar' },
+                            tanker = { name = 'tanker' }, passenger = { name = 'passenger' }, caboose = { name = 'caboose' },
+                            gunwagon = { name = 'gunwagon' }, cannonwagon = { name = 'cannonwagon' },
+                        }
+                    end,
+                    GetTrainCars = function(_, tid) return trains[tid] and trains[tid].cars or {} end,
+                    GetTrainDriver = function(_, tid) return trains[tid] and trains[tid].driver end,
+                    GetTrainFuel = function(_, tid) local t = trains[tid]; return t and t.fuel or 0, t and t.maxFuel or 1000 end,
+                    SetTrainFuel = function(_, tid, f) if trains[tid] then trains[tid].fuel = f end end,
+                    GetCartStorage = function(_, tid, idx) return storage[tid .. ':' .. idx] or {} end,
+                    SetCartStorage = function(_, tid, idx, items) storage[tid .. ':' .. idx] = items end,
+                    GetStorageByKey = function(_, key) return storage[key] or {} end,
+                    SpawnManagedTrain = function(_, consist, pos, opts)
+                        local tid = 10
+                        local cars = {}
+                        for i, ty in ipairs(consist) do
+                            cars[i] = { id = 100 + i, index = i, type = ty, loco = (i == 1), meta = opts.meta }
+                        end
+                        trains[tid] = {
+                            id = tid, cars = cars, front = pos, fuel = opts.fuel, maxFuel = opts.maxFuel,
+                            speedKmh = 0, driver = 1, derailed = false,
+                        }
+                        return tid
+                    end,
+                    RemoveManagedCars = function(_, ids)
+                        for tid, t in pairs(trains) do
+                            local keep = {}
+                            for _, c in ipairs(t.cars) do
+                                local rm = false
+                                for _, id in ipairs(ids) do if c.id == id then rm = true end end
+                                if not rm then keep[#keep + 1] = c end
+                            end
+                            if #keep == 0 then trains[tid] = nil else t.cars = keep end
+                        end
+                        return true
+                    end,
+                    GetStations = function() return {} end,
+                    GetWorldRailway = function() return nil end,
+                }
+            end
+            return nil
+        end,
+    })
+    for _, file in ipairs({ '/shared/targets.lua', '/server/state.lua', '/server/depots.lua', '/server/contracts.lua', '/server/dispatch.lua', '/server/main.lua' }) do
+        local f = assert(loadfile(dir .. file))
+        setfenv(f, S)
+        f()
+    end
+    return { S = S, R = S.Railways, bank = bank, society = society, trains = trains, storage = storage, events = events, net = net, cmds = cmds, notes = notes, exp = exp }
+end
+
 test('keys', function()
     local C = loadClient()
     check(C.ok, 'keys: the client loads with the default keys')
@@ -96,7 +225,6 @@ test('keys', function()
     check(#C.prints == 0, 'keys: nothing in the log with the default keys')
 end)
 
--- 2. a key Day8 refuses costs only that key and one log line, never the rest of the file
 test('reserved', function()
     local C = loadClient({ PanelKey = 'F8', DispatchKey = ' esc ' })
     check(C.ok, 'reserved: a config.lua with F8 and Esc still loads the whole client')
@@ -115,7 +243,6 @@ test('reserved', function()
     check(O.ok and O.keys['+orp_raildispatch'] == 'F7' and O.keys['+orp_railpanel'] == nil, 'reserved: the other key still works')
 end)
 
--- 3. GPS: orp-map keeps the waypoint (Day8 has no SetWaypoint)
 test('waypoint', function()
     local C = loadClient()
     C.net['orp-railways:waypoint']({ x = 100.5, y = 40, z = -220 }, 'Junction')
@@ -130,7 +257,6 @@ test('waypoint', function()
     check(C.server[#C.server].args[3] == 'Rail Destination', 'waypoint: a default label')
 end)
 
--- 4. the server: the dispatch console from its key needs a dispatcher, as /raildispatch does
 test('server', function()
     local T = { sent = {}, notes = {}, net = {}, cmds = {} }
     local S = { pairs = pairs, ipairs = ipairs, type = type, tostring = tostring, tonumber = tonumber, string = string,
@@ -173,7 +299,6 @@ test('server', function()
     check(#T.sent == 2, 'server: /raildispatch still checks the dispatcher')
 end)
 
--- 5. the page closes on the panel's keys as well as on Escape (the game does not see keys while the page is open)
 test('page', function()
     local fh = assert(io.open(dir .. '/html/app.js', 'r'))
     local page = fh:read('*a')
@@ -182,8 +307,6 @@ test('page', function()
     check(page:find("e.key === 'Escape'", 1, true) ~= nil, 'page: Escape still closes')
 end)
 
--- 6. a config.lua with the old target blocks (names the game does not have) gets the current ones, with one line in the
---    server log; a list of the owner's own stays
 test('old target blocks', function()
     local old = { StationBoard = { 'd8railStationPost', 'signShopOpen', 'bulletinBoard' }, FuelPump = { 'cntGasPump', 'cntGasPumpEmpty', 'gasPump' } }
     local C = loadClient({ TargetBlocks = old })
@@ -214,6 +337,78 @@ test('old target blocks', function()
     end
     check(serverLog(old) == 1, 'old target blocks: the server log says so once')
     check(serverLog({ StationBoard = { 'signShopOpen' } }) == 0, 'old target blocks: nothing in the log for a list of the owner\'s own')
+end)
+
+test('fleet, escort convoys, crew pay, tickets and dispatch controls', function()
+    local E = loadFullServer()
+    local R = E.R
+    check(#R.locoCatalog() == 3 and #R.wagonCatalog() == 8, 'catalog: exposes all 3 locomotives and 8 wagons')
+
+    local okSlot = R.rentOrBuyDepotSlot(1, 'depot_diersville', 'rent')
+    check(okSlot == true, 'depot: player rents slot at diersville')
+
+    local okLicD = R.buyLicense(1, 'driver')
+    check(okLicD == true, 'licence: driver licence bought')
+
+    local okArmedNoPermit = R.buyTrainConsist(1, 'depot_diersville', 1, 'Gunner', 'freightloco', 'gunwagon')
+    check(okArmedNoPermit == false, 'escort: cannot buy gunwagon without escort permit')
+
+    local okLicE = R.buyLicense(1, 'escort')
+    check(okLicE == true, 'licence: armored escort permit bought')
+
+    local okBuy = R.buyTrainConsist(1, 'depot_diersville', 2, 'Iron Horse', 'freightloco', 'boxcar')
+    check(okBuy == true, 'fleet: purchased freightloco + 2 boxcars')
+    local unit = R.fleet[1]
+    check(unit and unit.maxFuel == 1800 and #unit.consist == 3, 'fleet: freightloco gets 1800 fuel tank and 3 cars')
+
+    local okAddGun = R.modifyConsistCarts(1, 1, 1, 'gunwagon')
+    local okAddCab = R.modifyConsistCarts(1, 1, 1, 'caboose')
+    check(okAddGun == true and okAddCab == true and #unit.consist == 5, 'fleet: added gunwagon and caboose to consist')
+
+    local okSpawn, _, tid = R.spawnFleetTrain(1, 1)
+    check(okSpawn == true and tid == 10, 'fleet: spawned custom 5-car consist')
+
+    local cid, c = R.createFreightContract({
+        origin = 'diersville_yard',
+        destination = 'east_mine',
+        cargoType = 'munitions',
+        cargoLabel = 'Wasteland Munitions Convoy',
+        cargoItem = 'ammo762mmBulletBall',
+        preferredWagon = 'gunwagon',
+        requiredWagon = 'armed',
+        units = 20,
+        pay = 1000,
+    })
+    check(cid ~= nil and c.requiredWagon == 'armed', 'contract: created armed convoy contract')
+
+    local okAcc = R.acceptContract(1, cid, tid)
+    check(okAcc == true, 'contract: accepted armed convoy with gunwagon consist')
+
+    R.setCrewMember(tid, 'gunner', 2, true, 4)
+    local bobBefore = E.bank['102']
+    local aliceBefore = E.bank['101']
+    c.acceptedAt = os.time() - 120
+    c.minSec = 10
+    c.dueAt = os.time() + 180
+    local okSettle, paid = R.settleArrival(tid, 'east_mine', 1)
+    check(okSettle == true and paid > 1000, 'contract: settled with on-time + matched wagon + caboose + multi-wagon bonuses')
+    check(E.bank['101'] == aliceBefore + paid, 'contract: driver paid total bonus payout')
+    check(E.bank['102'] == bobBefore + 300, 'crew: turret gunner received 30% escort share (300)')
+
+    local stats = R.getStats('101')
+    check(stats.deliveries == 1 and stats.onTimeStreak == 1 and R.streakBonusPercent('101') == 5, 'career: driver stats and +5% on-time streak recorded')
+
+    local okTkt = R.buyPassengerTicket(3)
+    check(okTkt == true and E.exp.HasValidTicket(3) == true and E.society.railways >= 75, 'ticket: passenger ticket purchased and credited to society')
+
+    E.trains[tid].derailed = true
+    local okRerailDeny = R.remoteRerailTrain(2, tid)
+    check(okRerailDeny == false, 'dispatch: non-dispatcher cannot remote rerail')
+    local okRerail = R.remoteRerailTrain(1, tid)
+    check(okRerail == true and E.trains[tid].derailed == false, 'dispatch: dispatcher remotely rerailed train')
+
+    local okStop = R.remoteEmergencyStop(1, tid)
+    check(okStop == true and E.trains[tid].lastCtrl and E.trains[tid].lastCtrl.handbrake == true, 'dispatch: dispatcher triggered emergency stop')
 end)
 
 print(('%d passed, %d failed'):format(passes, failures))

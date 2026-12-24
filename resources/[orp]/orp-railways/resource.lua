@@ -1,7 +1,7 @@
 name 'orp-railways'
-version '0.2.11'
+version '0.3.0'
 author 'Steel Hull Studio'
-description 'Train driver job, dispatcher panel, freight contracts, rail depots, licences, maintenance and business freight hooks on top of d8-rails'
+description 'Full railway career on d8-rails: 11-vehicle fleet builder, specialized freight, passenger service, armed escort convoys, crew pay, career streaks, depots, licences and dispatcher console'
 game_version '3.5'
 
 config 'config.lua'
