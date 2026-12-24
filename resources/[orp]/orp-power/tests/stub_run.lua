@@ -124,6 +124,18 @@ local function newWorld(store, before, cfg)
     end
     S.UnlinkPower = function(id) local had = W.links[id] ~= nil W.links[id] = nil return had end
     S.CheckPowerWire = function() if W.checkFail then return false, W.checkFail end return true end
+    -- one part for the whole fake world: what its sources give against what its lamps draw
+    S.GetPowerPart = function(p)
+        if not W.nodes[k3(p)] then return nil end
+        local supply, demand, count = 0, 0, 0
+        for _, n in pairs(W.nodes) do
+            count = count + 1
+            supply = supply + (n.supplyWatts or 0)
+            if n.kind == 'consumer' and n.on ~= false then demand = demand + (n.demandWatts or 0) end
+        end
+        return { part = 1, supply = supply, demand = demand, served = math.min(supply, demand), output = math.min(supply, demand), charging = 0,
+            powered = supply > 0, shedding = demand > supply, nodes = count, sources = 1 }
+    end
     S.CreatePowerMeter = function(id) W.meters[id] = W.meters[id] or { kwh = 0 } return true end
     S.GetEnergyUsed = function(id) local m = W.meters[id] return m and m.kwh or nil end
     S.ResetPowerMeter = function(id) if not W.meters[id] then return false end W.meters[id].kwh = 0 return true end
@@ -168,7 +180,10 @@ local function newWorld(store, before, cfg)
     local f = assert(loadfile(dir .. '/server/main.lua'))
     setfenv(f, S); f()
 
-    function W.node(p, kind, name) W.nodes[k3(p)] = { x = p.x, y = p.y, z = p.z, kind = kind, name = name, demandWatts = 5, powered = true, live = true, on = true } end
+    function W.node(p, kind, name)
+        W.nodes[k3(p)] = { x = p.x, y = p.y, z = p.z, kind = kind, name = name, demandWatts = 5, powered = true, live = true, on = true, part = 1,
+            supplyWatts = (kind == 'source') and 1000 or nil }
+    end
     -- a player joins with a wire tool in the hand (tool = false: without one)
     function W.join(src, id, pos, bank, tool)
         W.players[src] = { source = src, name = 'P' .. src, position = pos or { x = 0, y = 60, z = 0 } }
@@ -805,6 +820,58 @@ do
     check(not W.isOpen({ x = 207, y = 60, z = 0 }, { x = 208, y = 60, z = 1 }) or W.exports.GetPanel('207_60_0') ~= nil, 'open: another relay around is only taken over with its own panel')
 end
 
+-- 23. the overview: the grid's load against what its sources give, its sources with fuel or charge, batteries, what
+--     tripped; per circuit what its lamps draw and how many are lit
+do
+    local BAT, BRK = { x = 2, y = 60, z = -3 }, { x = -3, y = 60, z = 1 }
+    local W = newWorld(nil, function(W)
+        room(W)
+        W.node(BAT, 'battery', 'batterybank')
+        W.nodes[k3(BAT)].storedWh, W.nodes[k3(BAT)].capacityWh = 1500, 4000
+        W.node(BRK, 'breaker', 'breakerPanel')
+        W.nodes[k3(BRK)].tripped = true
+        W.nodes[k3(GEN)].outputWatts = 10
+    end)
+    W.join(1, '111')
+    W.from(1, 'orp-power:open', PANEL)
+    W.act(1, '0_60_0', 'newCircuit', { name = 'Hall' })
+    W.act(1, '0_60_0', 'assign', { id = 'c1', node = '3_60_0' })
+    W.act(1, '0_60_0', 'assign', { id = 'c1', node = '5_60_0' })
+    W.nodes['5_60_0'].powered = false
+    W.from(1, 'orp-power:open', PANEL)
+    local g = (W.last(1) or {}).grid or {}
+    check(g.known and g.supply == 1000 and g.demand == 10 and g.powered == true and g.shedding == false, 'overview: the load against what the sources give')
+    local kinds = {}
+    for _, src in ipairs(g.sources or {}) do kinds[src.kind] = src end
+    check(kinds.source and kinds.source.output == 10 and kinds.battery and kinds.battery.capacityWh == 4000 and g.storedWh == 1500 and g.capacityWh == 4000,
+        'overview: the generator and the battery, with its charge')
+    check(#(g.tripped or {}) == 1 and g.tripped[1].label == 'Breaker Panel', 'overview: the tripped breaker')
+    local c = ((W.last(1) or {}).circuits or {})[1] or {}
+    check(c.watts == 10 and c.lit == 1, 'overview: the circuit draws 10 W, one of its two lamps is lit')
+end
+
+-- 24. the whole panel's switches: all off, all on, night (every circuit dusk to dawn, pressed again no timers);
+--     only for who may change the panel
+do
+    local W = newWorld(nil, room)
+    W.join(1, '111'); W.join(2, '222')
+    W.from(1, 'orp-power:open', PANEL)
+    W.act(1, '0_60_0', 'newCircuit', { name = 'Hall' })
+    W.act(1, '0_60_0', 'newCircuit', { name = 'Porch' })
+    W.act(1, '0_60_0', 'allOff')
+    check(W.circuits['0_60_0:c1'].on == false and W.circuits['0_60_0:c2'].on == false, 'all off: every circuit off')
+    W.act(1, '0_60_0', 'allOn')
+    check(W.circuits['0_60_0:c1'].on == true and W.circuits['0_60_0:c2'].on == true, 'all on: every circuit on')
+    W.act(1, '0_60_0', 'night')
+    local t1, t2 = W.circuits['0_60_0:c1'].timer, W.circuits['0_60_0:c2'].timer
+    check(t1 and t1.on == 'dusk' and t1.off == 'dawn' and t2 and t2.on == 'dusk', 'night: every circuit dusk to dawn')
+    W.act(1, '0_60_0', 'night')
+    check(W.circuits['0_60_0:c1'].timer == nil and W.circuits['0_60_0:c2'].timer == nil, 'night: pressed again, no timers')
+    W.from(2, 'orp-power:open', PANEL)
+    W.act(2, '0_60_0', 'allOff')
+    check(W.circuits['0_60_0:c1'].on == true and W.noted(2, 'this panel is not yours', 'error'), 'all off: not for somebody else\'s panel')
+end
+
 -- The bench (ORP_BENCH=1): 300 lamps on 25 relays behind one generator, wired the old way; a player walks past them.
 -- Times include the fake natives of this file, so they are an upper bound; the counts are exact.
 if os.getenv('ORP_BENCH') == '1' then
@@ -846,12 +913,19 @@ if os.getenv('ORP_BENCH') == '1' then
         -- the same walk again: every part of the map was seen, what is left is the sweep itself
         local idleMs, idleKb = walk(W, 20)
         local bytes = 0 for k, v in pairs(W.kvp) do if k:find('^panel:') or k == 'takeover' or k == 'links' then bytes = bytes + size(v) end end
+        -- a panel opened in the middle of the town, 20 times (the overview reads the grid around it)
+        W.players[1].position = { x = 1240, y = 60, z = 0 }
+        W.items[1] = { meleeToolWireTool = 1 }
+        W.from(1, 'orp-power:holding', true)
+        local o = os.clock()
+        for _ = 1, 20 do W.from(1, 'orp-power:open', { x = 1240, y = 60, z = 0 }) end
+        local openMs = (os.clock() - o) * 1000 / 20
         local c = os.clock()
         local W2 = newWorld(W.kvp, town, mode.cfg)
         local startMs = (os.clock() - c) * 1000
         local open = 0 for k in pairs(W2.open) do open = open + 1 end
-        print(('BENCH %-21s 300 lamps, 20 players: first walk %6.1f ms (%5.0f kB), taken over %3d, GetPowerWires %2d; same walk again %5.2f ms (%4.0f kB) = %.3f ms a sweep; kvp %6d B; ensure %5.1f ms, %3d held open'):format(
-            mode.name, walkMs, walkKb, taken, W.calls.wires, idleMs, idleKb, idleMs / 51, bytes, startMs, open))
+        print(('BENCH %-21s 300 lamps, 20 players: first walk %6.1f ms (%5.0f kB), taken over %3d, GetPowerWires %2d; same walk again %5.2f ms (%4.0f kB) = %.3f ms a sweep; kvp %6d B; ensure %5.1f ms, %3d held open; panel open %.2f ms'):format(
+            mode.name, walkMs, walkKb, taken, W.calls.wires, idleMs, idleKb, idleMs / 51, bytes, startMs, open, openMs))
     end
 end
 

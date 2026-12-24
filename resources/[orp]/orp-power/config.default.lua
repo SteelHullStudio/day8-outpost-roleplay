@@ -49,6 +49,11 @@ Config = {
     TakeOverSeconds = 20,
     -- Hide the old wires of a panel that was taken over (open, they carry nothing); the panel can show them again
     TakeOverHides = true,
+
+    -- The panel's overview of its grid: sources, batteries and breakers this far from the panel (metres), at most this
+    -- many of each in the list
+    OverviewRadius = 64,
+    OverviewMost = 8,
     -- What players read
     Text = {
         NeedTool = 'Hold the wire tool to open the electrical settings.',

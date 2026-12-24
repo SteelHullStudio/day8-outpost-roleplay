@@ -21,6 +21,13 @@ game's own settings windows needs 0.7.231 or newer; older cores open those windo
 4. The lamps follow the circuit: its button in the panel, any switch on it, and its timer (dusk to
    dawn or fixed hours of the game's day).
 
+The top of the panel is an overview of the grid the relay is on (everything connected through closed
+switches): the load against what its sources can give (yellow above 80%, red when it is more or load is
+shed), its generators, solar and battery banks with their output and fuel or charge, the batteries
+together, and every breaker that tripped (point at it to see where; switch it on to reset it), within
+`OverviewRadius` (64 m). Every circuit shows what its lamps draw and how many are lit. All on, All off and
+Night (every circuit dusk to dawn; pressed again, no timers) work the whole panel.
+
 A lamp keeps its own on and off. A lamp or switch is on one circuit of one panel at a time, and must
 be within `Radius` (14 m) of the panel; a generator, battery bank or solar panel is never on a circuit.
 When a relay is picked up or moved, its old panel lets go of its lamps and switches, so the panel of
@@ -95,8 +102,8 @@ Tests: `luajit resources/[orp]/orp-power/tests/stub_run.lua resources/[orp]/orp-
 | Export | What |
 |---|---|
 | `Open(player, pos)` | opens the panel at a relay, or the panel a lamp or switch at `pos` is on; for a player it needs the wire tool in the hand (`Tool`); returns `true, key` or `false, reason` |
-| `Action(player, key, action, data)` | what the panel's buttons do: `newCircuit`, `renameCircuit`, `deleteCircuit`, `assign`, `unassign`, `toggle`, `timer`, `wires`, `rename` |
-| `GetPanel(key)`, `GetPayload(player, key)` | a panel as stored, and as the page gets it |
+| `Action(player, key, action, data)` | what the panel's buttons do: `newCircuit`, `renameCircuit`, `deleteCircuit`, `assign`, `unassign`, `toggle`, `timer`, `wires`, `rename`, `allOn`, `allOff`, `night` |
+| `GetPanel(key)`, `GetPayload(player, key)` | a panel as stored, and as the page gets it (with `grid`: supply, demand, served, sources, batteries, tripped) |
 | `ReadMeter(property)`, `AddUsage(property, kWh)` | a property's meter; add or take off usage |
 | `Bill(property)`, `PayOpen(player)` | bill a property now; pay a player's open bills |
 | `TakeOver(pos, radius)` | takes the old wires around a point over now; returns how many |

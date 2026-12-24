@@ -30,6 +30,69 @@
   ];
 
   const timerValue = (t) => (t && t.on && t.off ? `${t.on}|${t.off}` : '');
+  const watts = (w) => (Math.abs(w || 0) >= 10000 ? `${((w || 0) / 1000).toFixed(1)} kW` : `${Math.round(w || 0)} W`);
+  const kwh = (wh) => `${((wh || 0) / 1000).toFixed(1)} kWh`;
+  const gauge = (frac, tone) => el('div', { class: 'gauge' + (tone ? ' ' + tone : '') }, [
+    el('span', { style: `width:${Math.max(0, Math.min(100, Math.round((frac || 0) * 100)))}%` }),
+  ]);
+  const tile = (tone, key, value, sub, extra) => el('div', { class: 'tile' + (tone ? ' ' + tone : '') }, [
+    el('span', { class: 'k', text: key }), el('span', { class: 'v', text: value }), extra || null, sub ? el('span', { class: 's', text: sub }) : null,
+  ]);
+
+  // The grid this panel is on: load against supply, its sources, batteries, what tripped, and the whole panel's switches
+  function renderGrid(g, circuits, edit) {
+    const box = $('grid');
+    box.textContent = '';
+    g = g || {};
+    if (!g.known) {
+      box.appendChild(tile('', 'Grid', 'No grid data', 'This server does not tell the load of a grid.'));
+    } else {
+      const frac = g.supply > 0 ? g.demand / g.supply : (g.demand > 0 ? 1 : 0);
+      const tone = g.shedding || g.demand > g.supply ? 'danger' : frac > 0.8 ? 'warn' : '';
+      const sub = `${watts(g.served)} served` + (g.charging > 0 ? `, ${watts(g.charging)} charging` : '') + (g.shedding ? ', shedding load' : '');
+      box.appendChild(tile(tone, 'Load', `${watts(g.demand)} of ${watts(g.supply)}`, sub, gauge(frac, tone)));
+
+      const sources = list(g.sources);
+      const rows = el('div', { class: 'srcs' });
+      sources.slice(0, 3).forEach((src) => {
+        const left = src.capacityWh > 0 ? src.storedWh / src.capacityWh : null;
+        rows.appendChild(el('div', { class: 'src' + (src.on ? '' : ' off') }, [
+          el('span', { class: 'n', text: src.label }),
+          el('span', { text: src.on ? watts(src.output) : 'off' }),
+          left !== null ? gauge(left, left < 0.15 ? 'danger' : left < 0.35 ? 'warn' : '') : null,
+        ]));
+      });
+      box.appendChild(tile(sources.length ? '' : 'warn', `Sources (${sources.length})`, sources.length ? `${watts(g.output)} out` : 'None in reach',
+        sources.length > 3 ? `and ${sources.length - 3} more` : (sources.length ? '' : 'Wire the relay to a generator, battery or solar bank.'), rows));
+
+      box.appendChild(g.capacityWh > 0
+        ? tile(g.storedWh / g.capacityWh < 0.15 ? 'danger' : '', 'Batteries', `${kwh(g.storedWh)} of ${kwh(g.capacityWh)}`, '', gauge(g.storedWh / g.capacityWh))
+        : tile('', 'Batteries', 'None', 'Nothing stored for the night.'));
+
+      const trips = list(g.tripped);
+      const tripRows = el('div', { class: 'srcs' });
+      trips.slice(0, 3).forEach((t) => {
+        const row = el('div', { class: 'src trip' }, [el('span', { class: 'n', text: t.label }), el('span', { text: `${t.distance} m` })]);
+        row.onmouseenter = () => post('hover', { x: t.x, y: t.y, z: t.z });
+        row.onmouseleave = () => post('hover', {});
+        tripRows.appendChild(row);
+      });
+      box.appendChild(tile(trips.length ? 'danger' : 'ok', 'Tripped', trips.length ? `${trips.length} breaker${trips.length === 1 ? '' : 's'}` : 'Nothing', trips.length ? 'Switch it on to reset.' : 'Every breaker is closed.', tripRows));
+    }
+
+    const night = circuits.length > 0 && circuits.every((c) => timerValue(c.timer) === 'dusk|dawn');
+    const button = (label, action, title, on) => {
+      const b = el('button', { class: 'orp-btn orp-btn-ghost' + (on ? ' on' : ''), type: 'button', text: label, title });
+      b.disabled = !edit || circuits.length === 0;
+      b.onclick = () => act(action);
+      return b;
+    };
+    box.appendChild(el('div', { class: 'controls' }, [
+      button('All on', 'allOn', 'Switch every circuit of this panel on'),
+      button('All off', 'allOff', 'Switch every circuit of this panel off'),
+      button('Night', 'night', night ? 'Every circuit runs dusk to dawn: press to take the timers off' : 'Every circuit from dusk to dawn', night),
+    ]));
+  }
 
   function circuitRow(c, edit) {
     const name = el('input', { class: 'orp-input', value: c.name, maxlength: '28', 'aria-label': 'Circuit name' });
@@ -55,7 +118,8 @@
       act('timer', timer.value ? { id: c.id, on, off } : { id: c.id });
     };
 
-    const count = `${c.lamps} lamp${c.lamps === 1 ? '' : 's'}, ${c.switches} switch${c.switches === 1 ? '' : 'es'}`;
+    const count = `${c.lamps} lamp${c.lamps === 1 ? '' : 's'}, ${c.switches} switch${c.switches === 1 ? '' : 'es'}`
+      + (c.lamps > 0 && c.watts !== undefined ? ` · ${watts(c.watts)} · ${c.lit || 0} of ${c.lamps} lit` : '');
     return el('div', { class: 'circuit' + (c.on ? ' on' : '') }, [
       el('div', { class: 'circuit-top' }, [toggle, name, del]),
       el('div', { class: 'circuit-meta' }, [el('span', { class: 'count', text: count }), timer]),
@@ -107,6 +171,7 @@
       circuits.forEach((c) => cl.appendChild(circuitRow(c, edit)));
     }
     $('circuitCount').textContent = `${circuits.length} of ${s.limits ? s.limits.circuits : 8}`;
+    renderGrid(s.grid, circuits, edit);
 
     const nl = $('nearby');
     nl.textContent = '';
@@ -170,9 +235,19 @@
     show({
       name: 'Bungalow, Bank Street', live: true, canEdit: true, hideWires: true, limits: { circuits: 8, perCircuit: 24, radius: 14 },
       circuits: [
-        { id: 'c1', name: 'Living room', on: true, lamps: 4, switches: 2, timer: null },
-        { id: 'c2', name: 'Porch', on: false, lamps: 2, switches: 0, timer: { on: 'dusk', off: 'dawn' } },
+        { id: 'c1', name: 'Living room', on: true, lamps: 4, switches: 2, timer: null, watts: 20, lit: 4 },
+        { id: 'c2', name: 'Porch', on: false, lamps: 2, switches: 0, timer: { on: 'dusk', off: 'dawn' }, watts: 10, lit: 0 },
       ],
+      grid: {
+        known: true, supply: 1150, demand: 940, served: 940, output: 940, charging: 0, powered: true, shedding: false, nodes: 31,
+        storedWh: 1260, capacityWh: 4000,
+        sources: [
+          { label: 'Generatorbank', kind: 'source', on: true, output: 780, supply: 1000, storedWh: 2100, capacityWh: 8000, distance: 6 },
+          { label: 'Solarbank', kind: 'solar', on: true, output: 160, supply: 150, distance: 11 },
+          { label: 'Batterybank', kind: 'battery', on: true, output: 0, supply: 0, storedWh: 1260, capacityWh: 4000, distance: 7 },
+        ],
+        tripped: [{ label: 'Breaker', x: 0, y: 0, z: 0, distance: 9 }],
+      },
       nearby: [
         { key: 'a', x: 0, y: 0, z: 0, kind: 'lamp', label: 'Ceiling light 01', watts: 5, powered: true, distance: 2.4, circuit: 'c1' },
         { key: 'b', x: 0, y: 0, z: 0, kind: 'lamp', label: 'Ceiling light 01', watts: 5, powered: true, distance: 3.1, circuit: 'c1' },

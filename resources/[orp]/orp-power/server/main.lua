@@ -151,6 +151,44 @@ end
 
 local meterOf
 
+-- The grid a panel is part of (everything connected through closed switches): its load against what its sources can
+-- give, its sources with their fuel or charge, batteries, and what tripped, within OverviewRadius of the panel.
+local SOURCE = { source = true, generator = true, solar = true, battery = true }
+local function gridOf(pos)
+    local readPart = native('GetPowerPart')
+    local part = readPart and readPart(pos) or nil
+    local g = {
+        supply = part and part.supply or 0, demand = part and part.demand or 0, served = part and part.served or 0,
+        output = part and part.output or 0, charging = part and part.charging or 0, powered = part ~= nil and part.powered == true,
+        shedding = part ~= nil and part.shedding == true, nodes = part and part.nodes or 0, sources = {}, tripped = {},
+        storedWh = 0, capacityWh = 0, known = part ~= nil,
+    }
+    if not part then return g end
+    local most = math.max(1, tonumber(Config.OverviewMost) or 8)
+    for _, n in ipairs(GetPowerNodesNear(pos, math.min(256, tonumber(Config.OverviewRadius) or 64))) do
+        if SOURCE[n.kind] or n.kind == 'breaker' then
+            local d = GetPowerNode(n)
+            if d and d.part == part.part then
+                local label = pretty(blockName(n)) or n.kind
+                if SOURCE[n.kind] then
+                    if #g.sources < most then
+                        g.sources[#g.sources + 1] = { label = label, kind = n.kind, on = d.on ~= false, output = d.outputWatts or 0,
+                            supply = d.supplyWatts or 0, storedWh = d.storedWh, capacityWh = d.capacityWh, distance = math.floor(n.distance + 0.5) }
+                    end
+                    if n.kind == 'battery' then
+                        g.storedWh = g.storedWh + (d.storedWh or 0)
+                        g.capacityWh = g.capacityWh + (d.capacityWh or 0)
+                    end
+                end
+                if d.tripped and #g.tripped < most then
+                    g.tripped[#g.tripped + 1] = { label = label, x = n.x, y = n.y, z = n.z, distance = math.floor(n.distance + 0.5) }
+                end
+            end
+        end
+    end
+    return g
+end
+
 local function payload(player, key)
     local p = panels[key]
     local pos = p and p.pos or posOf(key)
@@ -181,6 +219,21 @@ local function payload(player, key)
             }
         end
     end
+    -- per circuit: what its lamps draw and how many are lit (they are all within Radius, so in the list above)
+    local byKey = {}
+    for _, n in ipairs(out.nearby) do byKey[n.key] = n end
+    for i, c in ipairs(p and p.circuits or {}) do
+        local watts, lit = 0, 0
+        for _, k in ipairs(c.lamps) do
+            local n = byKey[k]
+            if n then
+                watts = watts + (n.watts or 0)
+                if n.powered then lit = lit + 1 end
+            end
+        end
+        out.circuits[i].watts, out.circuits[i].lit = watts, lit
+    end
+    out.grid = gridOf(pos)
     out.meter = meterOf(pos)
     return out
 end
@@ -240,6 +293,23 @@ local function act(player, key, action, data)
         p.next = p.next + 1
         p.circuits[#p.circuits + 1] = c
         apply(key, c, true)
+    elseif action == 'allOn' or action == 'allOff' then
+        local setOn = native('SetPowerCircuitOn')
+        if not setOn then return false, 'this server has no power circuits' end
+        for _, c in ipairs(p.circuits) do
+            c.on = action == 'allOn'
+            setOn(circuitName(key, c), c.on)
+        end
+    elseif action == 'night' then
+        -- every circuit from dusk to dawn; pressed again (all of them are), no timers
+        local all = #p.circuits > 0
+        for _, c in ipairs(p.circuits) do
+            if not (c.timer and c.timer.on == 'dusk' and c.timer.off == 'dawn') then all = false end
+        end
+        for _, c in ipairs(p.circuits) do
+            c.timer = (not all) and { on = 'dusk', off = 'dawn' } or nil
+            apply(key, c)
+        end
     else
         local c, at = findCircuit(p, data.id)
         -- the page's node key is read as a position, so "03_60_0" is the same block as "3_60_0"
