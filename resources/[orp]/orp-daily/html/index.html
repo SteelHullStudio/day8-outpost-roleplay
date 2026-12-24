@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Daily reward</title>
+<link rel="stylesheet" href="orp.css">
+<script src="orp-rig.js" defer></script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="backdrop" id="root" hidden>
+  <main class="orp-panel daily" role="dialog" aria-label="Daily reward">
+    <header class="orp-head">
+      <span>Daily reward</span>
+      <button class="orp-btn orp-btn-ghost close" id="close" type="button">Close</button>
+    </header>
+    <div class="body">
+      <div class="stats">
+        <div class="stat"><div class="orp-eyebrow">Streak</div><div class="v" id="streak">0</div></div>
+        <div class="stat"><div class="orp-eyebrow">Best</div><div class="v" id="best">0</div></div>
+        <div class="stat"><div class="orp-eyebrow">Claimed</div><div class="v" id="total">0</div></div>
+      </div>
+      <div class="days orp-scroll" id="days"></div>
+      <div class="foot">
+        <div class="orp-hint" id="hint"></div>
+        <button class="orp-btn orp-btn-solid claim" id="claim" type="button">Claim</button>
+      </div>
+    </div>
+  </main>
+</div>
+<script src="orp-icons.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

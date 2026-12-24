@@ -9,7 +9,7 @@ gives the next, bigger reward. Miss a day and the streak starts again at day 1.
 | `/daily` | opens the week screen: the reward per day, your streak, and a button to claim today |
 | `/streak` | your streak, best streak and how often you claimed, in chat |
 
-The screen closes with Esc or the cross. Today's card is marked; days you already claimed this week
+The screen closes with Esc or Close. Today's card is marked; days you already claimed this week
 have a tick. The button says how many minutes you still have to wait when `MinOnlineMinutes` has not
 passed yet. When a reward is ready you get a reminder in chat (`Remind`).
 
@@ -46,7 +46,8 @@ client cannot claim twice. Claim requests from one player are ignored for two se
 Player data `daily` per character: `last` (day number), `streak`, `best`, `total`.
 `orp:characterDeleted` removes it.
 
-Tests: `luajit resources/[orp]/orp-daily/tests/stub_run.lua resources/[orp]/orp-daily`.
+Tests: `luajit resources/[orp]/orp-daily/tests/stub_run.lua resources/[orp]/orp-daily` and, for the screen,
+`node resources/[orp]/orp-daily/tests/page_test.js`.
 
 ## Database
 `sql/orp-daily.sql`: `orp_daily_streaks`. See CONTRIBUTING.md, "Database".
