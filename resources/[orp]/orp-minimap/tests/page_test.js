@@ -9,6 +9,7 @@ function check(ok, what) {
 }
 let draws = 0;
 let poll = null;
+const frames = [];
 let answer = { blips: [] };
 const ctx = new Proxy({}, {
   get: (t, k) => (k in t ? t[k] : (...a) => { if (k === 'clearRect') draws++; return k === 'measureText' ? { width: 10 } : undefined; }),
@@ -25,6 +26,7 @@ const box = {
   Image: function Image() {},
   GetParentResourceName: () => 'orp-minimap',
   fetch: (url) => Promise.resolve({ json: () => Promise.resolve(url.includes('__day8_blips') ? JSON.parse(JSON.stringify(answer)) : {}) }),
+  requestAnimationFrame: (fn) => { frames.push(fn); return frames.length; },
   setInterval: (fn) => { poll = fn; return 1; },
 };
 box.window = box;   // as in a page: what a script puts on window is global
@@ -46,6 +48,22 @@ const drawsOf = async (blips) => { answer = { blips }; const before = draws; pol
   check(await drawsOf([shop, { ...call, x: -4 }]) === 1, 'an icon that moved is drawn while the player stands still');
   check(await drawsOf([shop]) === 1, 'an icon that went away disappears while the player stands still');
   check(await drawsOf([shop]) === 0, 'and after that nothing is drawn again');
+  // the place straight from Day8 (SetNuiPlace), and blocks without a place
+  const frame = () => { const before = draws; frames.splice(0).forEach((f) => f()); return draws - before; };
+  box.ORP_MINIMAP.onMessage({ action: 'tick', x: 0, z: 0, heading: 0 });
+  const shown = () => JSON.stringify(Object.keys(elements).map((k) => elements[k].textContent));
+  const start = shown();
+  box.ORP_MINIMAP.onMessage({ type: 'day8:place', x: 120.4, y: 60, z: -340.2, heading: 90 });
+  box.ORP_MINIMAP.onMessage({ action: 'tick', number: 0, blocks: { cx: 120, cy: 60, cz: -341, radius: 1, size: 3, heightLevels: 1, full: true, changes: '0:111111111' } });
+  check(frame() === 1 && frame() === 0, 'the place and the blocks in one frame are one drawing');
+  const own = shown();
+  box.ORP_MINIMAP.onMessage({ action: 'tick', x: 0, z: 0, heading: 0 });
+  const back = shown();
+  box.ORP_MINIMAP.onMessage({ action: 'tick', x: 120.4, z: -340.2, heading: 90 });
+  check(own !== start && back === start && shown() === own, 'the place of Day8 shows as the one of the script does');
+  box.ORP_MINIMAP.onMessage({ action: 'hide' });
+  box.ORP_MINIMAP.onMessage({ type: 'day8:place', x: 1, y: 60, z: 1, heading: 0 });
+  check(frame() === 0, 'hidden: nothing is drawn');
   console.log(`${passes} passed, ${failures} failed`);
   process.exit(failures === 0 ? 0 : 1);
 })();

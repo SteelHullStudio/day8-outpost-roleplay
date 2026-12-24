@@ -9,9 +9,11 @@ local function shown() return visible and ready end
 -- What the page shows now: { x, z, heading, voxels }. A tick that would change none of it is not sent: the page
 -- redraws the whole map for every tick, and a player who stands still would cost five redraws a second for nothing.
 local onPage = nil
+local setNuiPlace = type(rawget(_G, 'GetRadarChanges')) == 'function' and rawget(_G, 'SetNuiPlace') or nil
 
 local function applyShown()
     onPage = nil   -- shown again (or the page loaded again): the next tick sends everything
+    if setNuiPlace then setNuiPlace(shown(), math.max(100, tonumber(Config.RefreshMs) or 200)) end
     SendNUIMessage({ action = shown() and 'show' or 'hide' })
 end
 
@@ -189,27 +191,56 @@ end)
 
 exports('IsMinimapVisible', function() return shown() end)
 
+-- Where the player is: x, z, heading, false while the page has them there already, nil without a player.
+local function whereNow()
+    local ped = PlayerPedId()
+    local pos = ped and GetEntityCoords(ped)
+    if not pos then return nil end
+    local heading = GetEntityHeading(ped) or 0
+    if onPage and math.abs(pos.x - onPage.x) <= 0.05 and math.abs(pos.z - onPage.z) <= 0.05 and math.abs(heading - onPage.heading) <= 0.5 then
+        return false
+    end
+    return pos.x, pos.z, heading
+end
+
+local INTERVAL, RADIUS = math.max(100, tonumber(Config.RefreshMs) or 200), tonumber(Config.VoxelRadius) or 28
+
+-- Day8 gives the page the place itself (SetNuiPlace): the script only looks for new blocks and dots, and a player who
+-- stands still costs one answer (false) each time.
+local function blocksOnly()
+    while true do
+        Wait(INTERVAL * 2)
+        if visible and ready then
+            local ok, d = pcall(radarChanges, RADIUS, 1, wantWhole or not onPage)
+            if ok and d then
+                if d.full then wantWhole = false end
+                onPage = true
+                d = news(d)
+                if d then SendNUIMessage({ action = 'tick', blocks = d, number = changesSent }) end
+            end
+        end
+    end
+end
+
 CreateThread(function()
     Wait(1000)
     sendConfig()
     if not ready then TriggerServerEvent('orp-minimap:ready') end
     local tick, cellsAt = 0, -1000
+    if setNuiPlace then return blocksOnly() end
     while true do
-        Wait(math.max(100, tonumber(Config.RefreshMs) or 200))
-        if shown() then
-            local ped = PlayerPedId()
-            local pos = ped and GetEntityCoords(ped)
-            if pos then
+        Wait(INTERVAL)
+        if visible and ready then
+            local x, z, heading = whereNow()   -- x: false when the page has the player there already, nil without a player
+            if x ~= nil then
                 tick = tick + 1
-                local heading = GetEntityHeading(ped) or 0
-                local moved = not onPage or math.abs(pos.x - onPage.x) > 0.05 or math.abs(pos.z - onPage.z) > 0.05
-                    or math.abs(heading - onPage.heading) > 0.5
                 -- terrain every second tick keeps the scan cheap; a new block in the middle or a moved dot is seen at
                 -- once, a door or a block that changes elsewhere within a second
                 local voxels, blocks = nil, nil
                 if radarChanges then
-                    if tick % 2 == 1 or not onPage or wantWhole then
-                        blocks = news(lookAround(tonumber(Config.VoxelRadius) or 28, 1, not onPage))
+                    if tick % 2 == 1 or wantWhole or not onPage then
+                        blocks = lookAround(RADIUS, 1, not onPage)
+                        if blocks then blocks = news(blocks) end
                     end
                 elseif tick % 2 == 1 then
                     voxels = scan()
@@ -226,13 +257,14 @@ CreateThread(function()
                         newTerrain = not sameDots(voxels, had) or not sameTerrain(voxels, had, cellByCell)
                     end
                 end
-                if moved or newTerrain or blocks then
-                    local msg = { action = 'tick', x = pos.x, z = pos.z, heading = heading }
-                    if newTerrain then msg.voxels = voxels end
-                    msg.blocks = blocks
-                    if radarChanges then msg.number = changesSent end
-                    SendNUIMessage(msg)
-                    onPage = { x = pos.x, z = pos.z, heading = heading, voxels = newTerrain and voxels or (onPage and onPage.voxels) }
+                if x or newTerrain or blocks then
+                    if not onPage then onPage = {} end
+                    if x then onPage.x, onPage.z, onPage.heading = x, z, heading end
+                    if newTerrain then onPage.voxels = voxels end
+                    SendNUIMessage({
+                        action = 'tick', x = onPage.x, z = onPage.z, heading = onPage.heading,
+                        voxels = newTerrain and voxels or nil, blocks = blocks, number = radarChanges and changesSent or nil,
+                    })
                 end
             end
         end
