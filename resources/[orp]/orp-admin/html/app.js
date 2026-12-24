@@ -260,6 +260,10 @@
       const label = `#${p.source} ${p.charName}${p.steamName && p.steamName !== p.charName ? ` (${p.steamName})` : ''}`;
       sel.append(el('option', { value: String(p.source), text: label }));
     }
+    if (state.perms && state.perms.giveall) {
+      sel.append(el('option', { value: '-1', text: 'Everyone in the game' }));
+      if (prev === -1) stillExists = true;
+    }
     state.targetId = stillExists ? prev : 0;
     sel.value = String(state.targetId);
   }

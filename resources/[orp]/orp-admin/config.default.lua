@@ -30,4 +30,14 @@ Config = {
     -- Weather presets shown in Quick Tools when d8-weather is running. d8-weather knows: clear, rain, storm, snow,
     -- blizzard, fog, sandstorm, acid, hail, ashfall, aurora, rainbow
     WeatherPresets = { 'clear', 'rain', 'storm', 'fog', 'snow', 'blizzard', 'sandstorm' },
+    -- Giving items with /giveitem <player | all> <item> [amount] [quality] (also from the console) and "Everyone" in the
+    -- item menu. One player: the spawn right above; everyone at once also EveryoneAce (admins always may).
+    Give = {
+        Enabled = true,
+        EveryoneAce = 'orp.giveall',
+        MaxAmount = 10000,          -- the most at a time (the item menu keeps MaxSpawnCount)
+        Tell = true,                -- the player gets a line about it
+        Message = 'Staff gave you {amount}x {item}.',
+        Never = {},                 -- items that may never be given
+    },
 }

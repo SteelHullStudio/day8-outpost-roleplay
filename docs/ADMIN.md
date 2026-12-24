@@ -46,6 +46,19 @@ typing in a field; Esc always closes.
 Item icons in the panel come in parts through orp-ui's `orp-icons.js`: one icon too big for one answer is left out and the
 others still show.
 
+## Giving items
+
+`/giveitem <player | all> <item> [amount] [quality]`, in chat or from the server console. The player is a number or
+(a part of) the name when only one fits; the item is its name or its label, also in the player's own language. When an
+item or player is unknown or more than one fits, the close ones are named. `all` gives to everybody in the game now,
+one player per tick, with one line back ("given to 12 players, 1 had a full bag (it lies at their feet)").
+
+The item menu has "Everyone in the game" next to the players. Rights: the spawn right for one player, and
+`Config.Give.EveryoneAce` (default `orp.giveall`, admins always) for everyone at once. `Config.Give` also holds the most
+at a time, whether the player gets a line and its text, and items that may never be given. The server checks right,
+item, amount and quality again, and everything goes to the log with who gave what to whom. The same code gives items in
+d8-admin for servers without the roleplay.
+
 ## Not yet
 - Spectate.
 - Refunds and a staff tag.

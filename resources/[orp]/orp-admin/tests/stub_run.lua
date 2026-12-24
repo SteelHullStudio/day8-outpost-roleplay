@@ -177,7 +177,7 @@ local function newWorld(opts)
     function W.runTimers() local list = W.timers W.timers = {} for _, fn in ipairs(list) do fn() end end
 
     S.Config = loadConfig(opts.config)
-    for _, file in ipairs({ 'server/fallback.lua', 'server/main.lua' }) do
+    for _, file in ipairs({ 'server/fallback.lua', 'server/give.lua', 'server/main.lua' }) do
         local f = assert(loadfile(dir .. '/' .. file))
         setfenv(f, S); f()
     end

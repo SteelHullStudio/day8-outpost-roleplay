@@ -94,6 +94,26 @@ local function name(source)
     return p and p.name or ('#' .. tostring(source))
 end
 
+-- Giving to everyone at once needs Config.Give.EveryoneAce (or orp.admin) besides the right to spawn items.
+local function mayGive(source, everyone)
+    local g = Config.Give or {}
+    if g.Enabled == false and source ~= 0 then return false end
+    if not canSpawn(source) then return false end
+    if not everyone or source == 0 then return true end
+    return IsPlayerAceAllowed(source, g.EveryoneAce or 'orp.giveall') or IsPlayerAceAllowed(source, adminAce())
+end
+
+Give.Setup({
+    may = mayGive,
+    log = function(source, text, data)
+        local who = source == 0 and 'console' or name(source)
+        log('admin', ('%s %s'):format(who, text), data)
+        local write = rawget(_G, 'LogAdminAction')
+        if type(write) == 'function' then pcall(write, source, 'give', text) end
+    end,
+    tell = function(source, text, kind) notify(source, text, kind) end,
+})
+
 local function staffOnline()
     local list = {}
     for _, s in ipairs(GetPlayers()) do
@@ -342,6 +362,7 @@ local function buildPanelState(source, requestedTab)
         staff = isStaff(source),
         admin = isAdmin(source),
         spawn = canSpawn(source),
+        giveall = mayGive(source, true),
     }
     local tab = requestedTab
     if tab ~= 'creative' and tab ~= 'players' and tab ~= 'reports' and tab ~= 'tools' then
@@ -685,9 +706,21 @@ RegisterNetEvent('orp-admin:spawnItem', {
     args = { 'number', 'string', 'number', 'number?' },
 }, function(targetId, itemName, count, quality)
     local source = source
+    if targetId == -1 then
+        -- Everyone: one player per tick, one line back when all have it
+        local ok, msg = Give.Give(source, 'all', itemName, count, quality, function(line, fine) sendActionResult(source, fine, line) end)
+        sendActionResult(source, ok, msg)
+        return
+    end
     local ok, msg = spawnItemForPlayer(source, targetId, itemName, count, quality)
     sendActionResult(source, ok, msg)
 end)
+
+-- /giveitem <player | all> <item> [amount] [quality], also from the server console
+RegisterCommand('giveitem', function(source, args)
+    if source ~= 0 and not mayGive(source, false) then notify(source, 'You may not give items.', 'error') return end
+    Give.Command(source, args)
+end, { ace = spawnAce(), help = 'Gives an item: /giveitem <player | all> <item> [amount] [quality]' })
 
 RegisterNetEvent('orp-admin:deliverAck', {
     rate = 15,
