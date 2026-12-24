@@ -5,13 +5,17 @@ switches around it and groups them into circuits. A lamp on a circuit gets its p
 without a wire, and every switch of the circuit works it. With orp-housing, every property has a
 meter and gets a bill.
 
-Needs Day8Core 0.7.138 or newer with `day8_power day8` (the default) in day8.cfg.
+Needs Day8Core 0.7.138 or newer with `day8_power day8` (the default) in day8.cfg. The wire tool's lock on the
+game's own settings windows needs 0.7.231 or newer; older cores open those windows without the tool.
 
 ## For players
 1. Give a relay power as usual: wire it to a generator, a battery bank or solar.
-2. Aim at the relay and press the target key (Left Alt), then choose Electrical panel; `/powerpanel`
-   does the same. A server can give the panel its own key with `Key` in config.lua (none by default,
-   because K is the phone).
+2. Take the wire tool in your hand, aim at the relay and press the target key (Left Alt), then choose
+   Electrical panel; `/powerpanel` does the same. With the wire tool in the hand every lamp, switch
+   and other power block around offers Electrical settings as well: it opens the panel that lamp is
+   on, with the lamp marked in the list, or else the nearest relay's. Without the wire tool the panel
+   does not open; staff open it with `/powerpanel`. A server can give the panel its own key with `Key`
+   in config.lua (none by default, because K is the phone).
 3. Add a circuit (Living room), then pick that circuit for each lamp and switch in the list on the
    right. Point at a row to see a marker over that lamp in the room.
 4. The lamps follow the circuit: its button in the panel, any switch on it, and its timer (dusk to
@@ -22,6 +26,10 @@ be within `Radius` (14 m) of the panel; a generator, battery bank or solar panel
 When a relay is picked up or moved, its old panel lets go of its lamps and switches, so the panel of
 the new spot can take them. `Hide this panel's cables` hides the wires that leave the relay, for
 everyone; they keep working.
+
+The game's own settings windows of timer relays, motion sensors, pressure plates and trip wires open
+only with the wire tool in the hand too (`ToolWindows`). Generators, battery banks and solar banks open
+without it, for fuel and batteries. `Tool = false` in config.lua turns the wire tool rule off.
 
 Escape or the panel's own key (`Key`) closes it. A change that arrives just after you closed it does
 not open it again.
@@ -60,7 +68,7 @@ Tests: `luajit resources/[orp]/orp-power/tests/stub_run.lua resources/[orp]/orp-
 ## For other resources
 | Export | What |
 |---|---|
-| `Open(player, pos)` | opens the panel at a relay; returns `true, key` or `false, reason` |
+| `Open(player, pos)` | opens the panel at a relay, or the panel a lamp or switch at `pos` is on; for a player it needs the wire tool in the hand (`Tool`); returns `true, key` or `false, reason` |
 | `Action(player, key, action, data)` | what the panel's buttons do: `newCircuit`, `renameCircuit`, `deleteCircuit`, `assign`, `unassign`, `toggle`, `timer`, `wires`, `rename` |
 | `GetPanel(key)`, `GetPayload(player, key)` | a panel as stored, and as the page gets it |
 | `ReadMeter(property)`, `AddUsage(property, kWh)` | a property's meter; add or take off usage |

@@ -25,9 +25,9 @@ end
 local function k3(p) return ('%d_%d_%d'):format(p.x, p.y, p.z) end
 local HOUR = 3600
 
--- store: the resource's KVP of an earlier run (an ensure); before(W) runs before onResourceStart
-local function newWorld(store, before)
-    local W = { kvp = store or {}, players = {}, chars = {}, staff = {}, bank = {}, society = {}, nodes = {}, circuits = {},
+-- store: the resource's KVP of an earlier run (an ensure); before(W) runs before onResourceStart; cfg: config changes
+local function newWorld(store, before, cfg)
+    local W = { kvp = store or {}, players = {}, chars = {}, staff = {}, bank = {}, society = {}, nodes = {}, circuits = {}, items = {},
         wires = {}, meters = {}, disabled = {}, props = {}, access = {}, residents = {}, notes = {}, sent = {}, cmds = {},
         events = {}, net = {}, exports = {}, timers = {}, now = 1767787200 }
     W.triggered = {}
@@ -60,6 +60,8 @@ local function newWorld(store, before)
     S.TriggerClientEvent = function(name, src, payload) W.sent[#W.sent + 1] = { name = name, src = src, payload = deepcopy(payload) } end
     S.SetTimeout = function(_, fn) W.timers[#W.timers + 1] = fn return #W.timers end
     S.GetCurrentResourceName = function() return 'orp-power' end
+    -- what a player carries (W.items[src][item]), answered at once
+    S.GetItemCount = function(src, item, cb) cb((W.items[src] or {})[item] or 0, 'game') end
     -- the power grid: W.nodes by 'x_y_z'
     S.GetBlock = function(x, y, z) local n = W.nodes[k3({ x = x, y = y, z = z })] return n and { x = x, y = y, z = z, name = n.name } or nil end
     S.GetPowerNode = function(p)
@@ -123,26 +125,43 @@ local function newWorld(store, before)
         end,
         __call = function(_, name, fn) W.exports[name] = fn end,
     })
-    S.Config = config()
+    S.Config = config(cfg)
+    -- a net event from a player's game: the sender is the global source
+    function W.from(src, name, ...)
+        if not W.net[name] then return end   -- an event this version does not have
+        S.source = src
+        W.net[name](...)
+        S.source = nil
+    end
     local f = assert(loadfile(dir .. '/server/main.lua'))
     setfenv(f, S); f()
 
     function W.node(p, kind, name) W.nodes[k3(p)] = { x = p.x, y = p.y, z = p.z, kind = kind, name = name, demandWatts = 5, powered = true, live = true, on = true } end
-    function W.join(src, id, pos, bank)
+    -- a player joins with a wire tool in the hand (tool = false: without one)
+    function W.join(src, id, pos, bank, tool)
         W.players[src] = { source = src, name = 'P' .. src, position = pos or { x = 0, y = 60, z = 0 } }
         W.chars[src] = id
         W.bank[id] = bank or 0
+        if tool ~= false then
+            W.items[src] = { meleeToolWireTool = 1 }
+            W.from(src, 'orp-power:holding', true)
+        end
+    end
+    -- the game's own window of a block; true when orp-power refused it
+    function W.use(src, name, p)
+        local refused = false
+        for _, fn in ipairs(W.events.blockActivated or {}) do
+            if fn({ source = src }, { x = p.x, y = p.y, z = p.z, name = name, action = 'use', allowed = true }) == true then refused = true end
+        end
+        return refused
+    end
+    function W.sentTo(src, name)
+        for i = #W.sent, 1, -1 do if W.sent[i].src == src and W.sent[i].name == name then return W.sent[i].payload end end
     end
     function W.drop(src)
         local p = W.players[src]
         W.players[src] = nil
         for _, fn in ipairs(W.events.playerDropped or {}) do fn(p, 'disconnect') end
-    end
-    -- a net event from a player's game: the sender is the global source
-    function W.from(src, name, ...)
-        S.source = src
-        W.net[name](...)
-        S.source = nil
     end
     function W.act(src, key, action, data) W.from(src, 'orp-power:action', key, action, data) end
     function W.cmd(src, name, ...) W.cmds[name](src, { ... }) end
@@ -170,7 +189,15 @@ end
 -- the client script with its page: what it sends the page, whether the page has the cursor
 local function newClient(cfg)
     local C = { focus = false, page = {}, toServer = {}, net = {}, nui = {}, events = {} }
-    local E = { pairs = pairs, ipairs = ipairs, type = type, tostring = tostring, pcall = pcall, rawget = rawget, print = function() end }
+    local E = { pairs = pairs, ipairs = ipairs, type = type, tostring = tostring, tonumber = tonumber, pcall = pcall, rawget = rawget,
+        string = string, math = math, print = function() end }
+    C.targets, C.global = {}, {}
+    E.exports = { ['orp-target'] = {
+        AddBlockTarget = function(_, block, opt) C.targets[block] = opt return true end,
+        AddGlobalBlockOption = function(_, opt) C.global[opt.id] = opt return true end,
+    } }
+    E.PlayerPedId = function() return 1 end
+    E.GetEntityCoords = function() return C.pos or { x = 0, y = 60, z = 0 } end
     E._G = E
     E.SetNuiFocus = function(on) C.focus = on end
     E.SendNUIMessage = function(m) C.page[#C.page + 1] = deepcopy(m) end
@@ -187,6 +214,8 @@ local function newClient(cfg)
     local f = assert(loadfile(dir .. '/client/main.lua'))
     setfenv(f, E); f()
     function C.callback(name, data) local answer C.nui[name](data, function(r) answer = r end) return answer end
+    function C.fire(name, ...) if C.events[name] then C.events[name](...) end end
+    function C.receive(name, ...) if C.net[name] then C.net[name](...) end end
     return C
 end
 
@@ -483,6 +512,125 @@ do
     W4.join(1, '111', nil, 1000)
     W4.cmd(1, 'powerbill')
     check(not W4.disabled[k3(A)] and not W4.disabled[k3(B)], 'powerbill: an older cut gives every device back, also when the start found none')
+end
+
+-- 13. the wire tool opens the panel: in the hand and owned; put away or never owned, it does not; staff do not need it
+do
+    local W = newWorld(nil, room)
+    W.join(1, '111')
+    W.join(2, '222', nil, 0, false)
+    W.join(3, '333', nil, 0, false)
+    W.staff[3] = true
+    W.from(1, 'orp-power:open', PANEL)
+    check(W.shown(1) == 1, 'tool: with the wire tool in the hand the panel opens')
+    W.from(2, 'orp-power:open', PANEL)
+    check(W.shown(2) == 0 and W.noted(2, 'Hold the wire tool', 'error'), 'tool: without it the panel does not open, and says why')
+    W.from(2, 'orp-power:holding', true)                  -- the game says so, but the player owns no wire tool
+    W.from(2, 'orp-power:open', PANEL)
+    check(W.shown(2) == 0, 'tool: a game that claims the tool without one in the inventory opens nothing')
+    W.from(1, 'orp-power:holding', false)
+    W.from(1, 'orp-power:open', PANEL)
+    check(W.shown(1) == 1, 'tool: put away, the panel no longer opens')
+    W.from(3, 'orp-power:open', PANEL)
+    check(W.shown(3) == 1, 'tool: staff open it without one')
+    local W2 = newWorld(nil, room, { Tool = false })
+    W2.join(4, '444', nil, 0, false)
+    W2.from(4, 'orp-power:open', PANEL)
+    check(W2.shown(4) == 1, 'tool: Tool = false needs none, as before')
+end
+
+-- 14. with the tool a lamp or switch opens the panel it is on, marked; one on no circuit the nearest relay; far from
+--     any relay it says how to make a panel
+do
+    local W = newWorld(nil, function(W)
+        room(W)
+        W.node({ x = 40, y = 60, z = 0 }, 'consumer', 'ceilingLight01_player')
+    end)
+    W.join(1, '111')
+    W.from(1, 'orp-power:open', PANEL)
+    W.act(1, '0_60_0', 'newCircuit', { name = 'Hall' })
+    W.act(1, '0_60_0', 'assign', { id = 'c1', node = '3_60_0' })
+    W.from(1, 'orp-power:open', LAMP1)
+    local p = W.last(1)
+    check(p and p.key == '0_60_0' and p.focus == '3_60_0', 'lamp: opens the panel it is on, with that lamp marked')
+    W.from(1, 'orp-power:open', SWITCH)
+    p = W.last(1)
+    check(p and p.key == '0_60_0' and p.focus == '2_61_0', 'switch: on no circuit, opens the nearest relay\'s panel')
+    W.act(1, '0_60_0', 'rename', { name = 'Hall panel' })
+    check(W.last(1).focus == '2_61_0', 'lamp: the mark stays when the panel changes')
+    W.players[1].position = { x = 40, y = 60, z = 1 }
+    W.from(1, 'orp-power:open', { x = 40, y = 60, z = 0 })
+    check(W.noted(1, 'No panel near this block', 'error'), 'lamp: far from any relay it says how to make a panel')
+end
+
+-- 15. the game's own settings window of a timer relay or sensor opens only with the tool; a generator's keeps opening
+do
+    local W = newWorld(nil, room)
+    W.join(1, '111')
+    W.join(2, '222', nil, 0, false)
+    check(W.use(2, 'electrictimerrelay', { x = 1, y = 61, z = 1 }) == true and W.noted(2, 'Hold the wire tool to change the settings', 'info'),
+        'window: a timer relay\'s settings stay shut without the tool')
+    check(W.use(2, 'motionSensor', { x = 1, y = 61, z = 2 }) == true, 'window: a motion sensor too (block names in any case)')
+    check(W.use(2, 'generatorbank', GEN) == false, 'window: a generator opens without the tool, for its fuel')
+    check(W.use(1, 'electrictimerrelay', { x = 1, y = 61, z = 1 }) == false, 'window: with the tool in the hand it opens')
+    local W2 = newWorld(nil, room, { Tool = false })
+    W2.join(3, '333', nil, 0, false)
+    check(W2.use(3, 'electrictimerrelay', { x = 1, y = 61, z = 1 }) == false, 'window: Tool = false locks nothing')
+end
+
+-- 16. taking the tool in the hand sends the power blocks around (blocks of the world, not a resource's nodes); walking
+--     on, a new list at most every 2 s
+do
+    local W = newWorld(nil, function(W)
+        room(W)
+        W.node({ x = 2, y = 60, z = 3 }, 'relay', 'electricwirerelay')
+        W.nodes['2_60_3'].resource = 'orp-electrician'
+    end)
+    W.join(1, '111')
+    local list = W.sentTo(1, 'orp-power:near') or {}
+    local has = {}
+    for _, k in ipairs(list) do has[k] = true end
+    check(has['3_60_0'] and has['2_61_0'] and has['0_60_0'] and has['1_60_2'] and not has['2_60_3'], 'near: the world\'s power blocks around, not a resource\'s node')
+    local before = #W.sent
+    W.from(1, 'orp-power:nearAgain')
+    check(#W.sent == before, 'near: asked again at once, nothing is sent')
+    W.now = W.now + 3
+    W.from(1, 'orp-power:nearAgain')
+    check(#W.sent == before + 1, 'near: after 2 s a new list')
+    W.from(1, 'orp-power:holding', false)
+    W.now = W.now + 3
+    W.from(1, 'orp-power:nearAgain')
+    check(#W.sent == before + 1, 'near: the tool put away, no more lists')
+end
+
+-- 17. the client: the target options show only with the tool in the hand, the settings option only on a power block
+--     around; a change of the hand is told to the server once
+do
+    local C = newClient()
+    C.fire('onClientResourceStart', 'orp-target')
+    local relay, settings = C.targets.electricwirerelay, C.global['orp-power:settings']
+    local lamp = { kind = 'block', block = 'ceilingLight01_player', blockPos = { x = 3, y = 60, z = 0 } }
+    check(relay and relay.canInteract and relay.canInteract() == false and settings and settings.canInteract(lamp) == false,
+        'client: without the tool no electrical option')
+    relay = relay or { canInteract = function() return nil end }
+    settings = settings or { canInteract = function() return nil end }
+    C.fire('activeItemChanged', { name = 'meleeToolWireTool', slot = 1 })
+    local last = C.toServer[#C.toServer] or { args = {} }
+    check(last.name == 'orp-power:holding' and last.args[1] == true, 'client: the tool in the hand is told to the server')
+    check(relay.canInteract() == true and settings.canInteract(lamp) == false, 'client: with the tool the relay offers its panel; a lamp not yet known does not')
+    C.receive('orp-power:near', { '3_60_0', '0_60_0' })
+    check(settings.canInteract(lamp) == true and settings.canInteract({ kind = 'block', block = 'electricwirerelay', blockPos = { x = 0, y = 60, z = 0 } }) == false,
+        'client: a lamp around offers the settings; the relay keeps only its own option')
+    local n = #C.toServer
+    C.fire('activeItemChanged', { name = 'meleeToolWireTool', slot = 1, durability = 0.9 })
+    check(#C.toServer == n, 'client: wear on the same tool tells the server nothing')
+    C.fire('activeItemChanged', nil)
+    last = C.toServer[#C.toServer] or { args = {} }
+    check(last.args[1] == false and settings.canInteract(lamp) == false and relay.canInteract() == false, 'client: put away, the options are gone')
+    local C2 = newClient({ Tool = false })
+    C2.fire('onClientResourceStart', 'orp-target')
+    check(C2.targets.electricwirerelay and C2.targets.electricwirerelay.canInteract == nil and C2.global['orp-power:settings'] == nil,
+        'client: Tool = false keeps the relay option as before')
 end
 
 print(('%d passed, %d failed'):format(passes, failures))

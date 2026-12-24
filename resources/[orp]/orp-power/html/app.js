@@ -75,7 +75,7 @@
 
     const isSwitch = n.kind === 'switch';
     const sub = isSwitch ? `${n.distance} m` : `${n.watts} W, ${n.distance} m`;
-    const row = el('div', { class: 'node' + (n.powered && !isSwitch ? ' lit' : '') + (n.elsewhere ? ' elsewhere' : '') }, [
+    const row = el('div', { class: 'node' + (n.powered && !isSwitch ? ' lit' : '') + (n.elsewhere ? ' elsewhere' : '') + (n.key === state.focus ? ' focus' : '') }, [
       el('span', { class: 'glyph', text: isSwitch ? '⏻' : '●' }),
       el('span', { class: 'label' }, [document.createTextNode(n.label), el('span', { class: 'sub', text: sub })]),
       pick,
@@ -112,6 +112,9 @@
     nl.textContent = '';
     if (nearby.length === 0) nl.appendChild(el('div', { class: 'empty', text: `No lamps or switches within ${s.limits ? s.limits.radius : 14} m.` }));
     nearby.forEach((n) => nl.appendChild(nodeRow(n, circuits, edit)));
+    // opened from a lamp or switch with the wire tool: that one is marked, and in view when the panel opens
+    const mark = nl.querySelector('.node.focus');
+    if (mark && !s.refresh) mark.scrollIntoView({ block: 'nearest' });
     $('nearCount').textContent = `${nearby.length} within ${s.limits ? s.limits.radius : 14} m`;
 
     const m = s.meter;

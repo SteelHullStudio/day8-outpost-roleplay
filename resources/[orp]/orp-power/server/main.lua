@@ -1,6 +1,8 @@
 local core = exports['orp-core']
 local panels, used, viewers = {}, {}, {}
 local props = {}
+-- the wire tool: who holds it (their game says so, believed while they own one), and the block a panel was opened from
+local holding, focused, nearSent = {}, {}, {}
 
 local function native(name) return rawget(_G, name) end
 local function log(message) TriggerEvent('orp:log', 'power', message, {}) end
@@ -187,6 +189,7 @@ end
 local function update(source, key)
     local out = payload(source, key)
     out.refresh = true
+    out.focus = focused[source]
     TriggerClientEvent('orp-power:show', source, out)
 end
 
@@ -315,24 +318,113 @@ local function act(player, key, action, data)
     return true
 end
 
+local function text(key, ...)
+    local t = type(Config.Text) == 'table' and Config.Text[key] or nil
+    if type(t) ~= 'string' then return key end
+    if select('#', ...) > 0 then return t:format(...) end
+    return t
+end
+
+-- The wire tool opens the electrical settings. Its game tells what a player holds; the server believes it while the
+-- player owns a wire tool (GetItemCount), so a changed game can at most open a panel with the tool in the bag.
+local function toolNeeded(player)
+    if not Config.Tool then return false end
+    if Config.StaffWithoutTool ~= false and isStaff(player) then return false end
+    return true
+end
+
+local function hasTool(player) return not toolNeeded(player) or holding[player] == true end
+
+-- The power blocks of the world around a player holding the tool: the target menu offers the panel on them.
+local function sendNear(player)
+    local who = GetPlayer(player)
+    local at = who and who.position
+    if not at then return end
+    local keys = {}
+    for _, n in ipairs(GetPowerNodesNear(at, math.min(256, tonumber(Config.ToolReach) or 24))) do
+        if not n.resource then keys[#keys + 1] = keyOf(n) end
+    end
+    nearSent[player] = os.time()
+    TriggerClientEvent('orp-power:near', player, keys)
+end
+
+RegisterNetEvent('orp-power:holding', function(on)
+    local source = source
+    if on ~= true or not Config.Tool then
+        holding[source] = nil
+        return
+    end
+    local count = native('GetItemCount')
+    if not count then
+        holding[source] = true
+        sendNear(source)
+        return
+    end
+    local ok = pcall(count, source, Config.Tool, function(n)
+        if (tonumber(n) or 0) > 0 and GetPlayer(source) then
+            holding[source] = true
+            sendNear(source)
+        end
+    end)
+    if not ok then holding[source] = nil end
+end)
+
+-- walked on with the tool in the hand
+RegisterNetEvent('orp-power:nearAgain', function()
+    local source = source
+    if holding[source] and (nearSent[source] or 0) + 2 <= os.time() then sendNear(source) end
+end)
+
+-- The panel a lamp or switch is on; else the nearest panel, or relay that can become one.
+local function panelFor(key, pos)
+    local u = used[key]
+    if u and not gone(u.panel) then return u.panel end
+    for _, n in ipairs(GetPowerNodesNear(pos, Config.Radius)) do
+        local k = keyOf(n)
+        if k ~= key and ((panels[k] and not gone(k)) or isPanelBlock(blockName(n)) or (n.resource and n.kind == 'relay')) then return k end
+    end
+    return nil
+end
+
 local function open(player, pos)
     if type(pos) ~= 'table' or type(pos.x) ~= 'number' or type(pos.y) ~= 'number' or type(pos.z) ~= 'number' then return false, 'no panel there' end
+    if type(player) == 'number' and player > 0 and not hasTool(player) then return false, text('NeedTool') end
     local key = keyOf(pos)
     pos = posOf(key)
+    local aimed, focus = pos, nil
     local node = GetPowerNode(pos)
     if not node then return false, 'that is not a power block' end
     if not panels[key] and not isPanelBlock(blockName(pos)) and not (node.resource and node.kind == 'relay') then
-        return false, 'aim at a relay to open its panel'
+        -- a lamp, a switch or another power block: the panel it belongs to
+        local at = panelFor(key, pos)
+        if not at then return false, text('NoPanel') end
+        focus, key = key, at
     end
     if type(player) == 'number' and player > 0 then
         local who = GetPlayer(player)
         local at = who and who.position
-        if not at or dist(at, pos) > 8 then return false, 'too far away' end
+        if not at or dist(at, aimed) > 8 then return false, 'too far away' end
         viewers[player] = key
-        TriggerClientEvent('orp-power:show', player, payload(player, key))
+        focused[player] = focus
+        local out = payload(player, key)
+        out.focus = focus
+        TriggerClientEvent('orp-power:show', player, out)
     end
     return true, key
 end
+
+-- The game's own settings windows of power blocks (timer relays, sensors): only with the wire tool in the hand.
+local toolWindow = {}
+for _, b in ipairs(Config.ToolWindows or {}) do toolWindow[string.lower(tostring(b))] = true end
+
+AddEventHandler('blockActivated', function(player, block)
+    if not Config.Tool or type(block) ~= 'table' or block.action ~= 'use' or block.allowed == false then return end
+    if not toolWindow[string.lower(tostring(block.name or ''))] then return end
+    local src = type(player) == 'table' and player.source or player
+    if hasTool(src) then return end
+    notify(src, text('NeedToolWindow', pretty(block.name) or 'device'), 'info')
+    return true
+end)
 
 RegisterNetEvent('orp-power:open', function(pos)
     local source = source
@@ -353,10 +445,12 @@ end)
 RegisterNetEvent('orp-power:close', function()
     local source = source
     viewers[source] = nil
+    focused[source] = nil
 end)
 
 AddEventHandler('playerDropped', function(player)
-    if type(player) == 'table' and player.source then viewers[player.source] = nil end
+    local src = type(player) == 'table' and player.source or nil
+    if src then viewers[src], focused[src], holding[src], nearSent[src] = nil, nil, nil, nil end
 end)
 
 local meters = {}

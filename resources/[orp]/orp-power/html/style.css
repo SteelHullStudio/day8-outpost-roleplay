@@ -31,6 +31,7 @@ html, body { width: 100%; height: 100%; overflow: hidden; user-select: none; }
 .node { display: grid; grid-template-columns: 1.6rem 1fr auto; align-items: center; gap: 0.6rem; padding: 0.45rem 0.6rem; background: var(--orp-panel-2); border: 1px solid var(--orp-line); border-radius: var(--orp-radius-sm); }
 .node:hover { border-color: var(--orp-accent); }
 .node.elsewhere { opacity: 0.45; }
+.node.focus { border-color: var(--orp-accent); box-shadow: inset 3px 0 0 var(--orp-accent); }
 .node .glyph { text-align: center; color: var(--orp-muted); }
 .node.lit .glyph { color: var(--orp-warn); }
 .node .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

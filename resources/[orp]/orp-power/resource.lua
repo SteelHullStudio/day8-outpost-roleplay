@@ -1,5 +1,5 @@
 name 'orp-power'
-version '0.2.6'
+version '0.3.0'
 author 'Steel Hull Studio'
 description 'Electricity without a cable to every lamp: a panel at a relay to group lamps and switches into circuits, timers, hidden wires, and a power company with meters and bills'
 game_version '3.5'

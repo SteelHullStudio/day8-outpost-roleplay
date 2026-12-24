@@ -1,7 +1,51 @@
 local open = false
 local key = nil
+-- The wire tool: whether it is in the hand, and the power blocks around that the server sent while it is
+local TOOL = Config.Tool
+local holding = not TOOL
+local near, nearAt = {}, nil
 
 SetNuiFocus(false, false)
+
+local function text(k) return type(Config.Text) == 'table' and Config.Text[k] or k end
+
+local function keyOf(p) return ('%d_%d_%d'):format(math.floor(p.x), math.floor(p.y), math.floor(p.z)) end
+
+local function myPos()
+    local ped, coords = rawget(_G, 'PlayerPedId'), rawget(_G, 'GetEntityCoords')
+    if not ped or not coords then return nil end
+    local ok, pos = pcall(coords, ped())
+    return ok and type(pos) == 'table' and pos or nil
+end
+
+local function setHolding(on)
+    if not TOOL or on == holding then return end
+    holding = on
+    near, nearAt = {}, on and myPos() or nil
+    TriggerServerEvent('orp-power:holding', on)
+end
+
+local function isTool(state) return type(state) == 'table' and state.name == TOOL end
+
+if TOOL then
+    AddEventHandler('activeItemChanged', function(state) setHolding(isTool(state)) end)
+    -- the server's list of the power blocks around (ToolReach); walking on, a new one halfway
+    RegisterNetEvent('orp-power:near', function(keys)
+        near = {}
+        if not holding then return end
+        for _, k in ipairs(type(keys) == 'table' and keys or {}) do near[k] = true end
+    end)
+    AddEventHandler('playerLocationChanged', function()
+        if not holding then return end
+        local pos = myPos()
+        if not pos then return end
+        local half = (tonumber(Config.ToolReach) or 24) / 2
+        if not nearAt or (pos.x - nearAt.x) ^ 2 + (pos.z - nearAt.z) ^ 2 > half * half then
+            nearAt = pos
+            TriggerServerEvent('orp-power:nearAgain')
+        end
+    end)
+end
 
 local function clearHover()
     local rm = rawget(_G, 'RemoveMarker')
@@ -19,6 +63,10 @@ end
 
 local function aim()
     if open then close() return end
+    if not holding then
+        Notify(text('NeedTool'), { type = 'info' })
+        return
+    end
     local target = rawget(_G, 'GetAimTarget')
     local hit = target and target(6)
     if not hit or hit.kind ~= 'block' or not hit.blockPos then
@@ -71,14 +119,44 @@ end)
 RegisterCommand('powerpanel', aim, false)
 if Config.Key then RegisterKeyMapping('powerpanel', 'Open the electrical panel you aim at', 'keyboard', Config.Key) end
 
-CreateThread(function()
-    Wait(3000)
+local panelBlock = {}
+for _, block in ipairs(Config.PanelBlocks or {}) do panelBlock[string.lower(block)] = true end
+
+-- With the tool: the panel on a relay, and on every power block around (the server finds the panel it belongs to).
+-- Options with a function are not kept by orp-target over its own ensure: they are added again when it starts.
+local function addTargets()
     pcall(function()
         local target = exports['orp-target']
         for _, block in ipairs(Config.PanelBlocks or {}) do
-            target:AddBlockTarget(block, { id = 'orp-power:' .. block, label = 'Electrical panel', icon = '⚡', event = 'orp-power:target', distance = 5 })
+            local opt = { id = 'orp-power:' .. block, label = text('PanelOption'), icon = '⚡', event = 'orp-power:target', distance = 5 }
+            if TOOL then opt.canInteract = function() return holding end end
+            target:AddBlockTarget(block, opt)
+        end
+        if TOOL then
+            target:AddGlobalBlockOption({
+                id = 'orp-power:settings', label = text('SettingsOption'), icon = '⚡', event = 'orp-power:target', distance = 5,
+                canInteract = function(hit)
+                    return holding and hit and hit.blockPos ~= nil and near[keyOf(hit.blockPos)] == true
+                        and not panelBlock[string.lower(tostring(hit.block or ''))]
+                end,
+            })
         end
     end)
+end
+
+CreateThread(function()
+    Wait(3000)
+    addTargets()
+    if TOOL then
+        local state = rawget(_G, 'GetActiveItemState')
+        local ok, held = false, nil
+        if state then ok, held = pcall(state) end
+        setHolding(ok and isTool(held))
+    end
+end)
+
+AddEventHandler('onClientResourceStart', function(name)
+    if name == 'orp-target' then addTargets() end
 end)
 
 -- A restart with the panel open must not leave the cursor captured by a page that is gone.
