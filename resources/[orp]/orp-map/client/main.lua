@@ -13,18 +13,20 @@ local function closeMap()
     SendNUIMessage({ action = 'close' })
 end
 
+-- Is the player at the waypoint? Then it is cleared. Returns how far there still is to go, or nil when it is done.
 local function checkWaypoint(pos)
     local dx, dz = pos.x - waypoint.x, pos.z - waypoint.z
-    local reach = tonumber(Config.WaypointReachedDistance) or 20
-    if dx * dx + dz * dz <= reach * reach then
-        waypoint = nil
-        TriggerServerEvent('orp-map:clearWaypoint')
-        SendNUIMessage({ action = 'waypoint', waypoint = false })
-        Notify('Waypoint reached', { type = 'success' })
-    end
+    local left = math.sqrt(dx * dx + dz * dz) - (tonumber(Config.WaypointReachedDistance) or 20)
+    if left > 0 then return left end
+    waypoint = nil
+    TriggerServerEvent('orp-map:clearWaypoint')
+    SendNUIMessage({ action = 'waypoint', waypoint = false })
+    Notify('Waypoint reached', { type = 'success' })
+    return nil
 end
 
--- Only while there is a waypoint: is the player there yet?
+-- Only while there is a waypoint: is the player there yet? Far away it looks once a second, close by up to ten times, so
+-- that one beside the road is not missed at 200 km/h.
 local watching = false
 local function watchWaypoint()
     if watching or not setNuiLocation then return end
@@ -32,8 +34,8 @@ local function watchWaypoint()
     CreateThread(function()
         while waypoint do
             local pos = GetEntityCoords(PlayerPedId())
-            if pos then checkWaypoint(pos) end
-            Wait(150)   -- 6 m at 140 km/h: one that lies beside the road is not driven past unseen
+            local left = pos and checkWaypoint(pos)
+            Wait(left and math.max(100, math.min(1000, math.floor(left / 80 * 1000))) or 100)
         end
         watching = false
     end)
