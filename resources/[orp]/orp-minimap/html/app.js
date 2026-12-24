@@ -225,8 +225,23 @@
       .catch(() => {});
   }
 
+  // The place and the blocks may come as two messages in one frame: one drawing for both.
+  let drawSoon = false;
+  function drawNext() {
+    if (drawSoon) return;
+    drawSoon = true;
+    requestAnimationFrame(() => { drawSoon = false; header(); draw(); });
+  }
+
   function onMessage(m) {
     if (!m || typeof m !== 'object') return;
+    if (m.type === 'day8:place') {   // from Day8 itself (SetNuiPlace)
+      st.x = Number(m.x) || 0;
+      st.z = Number(m.z) || 0;
+      st.heading = Number(m.heading) || 0;
+      if (st.shown) drawNext();
+      return;
+    }
     switch (m.action) {
       case 'config':
         for (const k of Object.keys(cfg)) if (m[k] !== undefined) cfg[k] = m[k];
@@ -235,12 +250,15 @@
         layout();
         break;
       case 'tick':
-        st.x = Number(m.x) || 0;
-        st.z = Number(m.z) || 0;
-        st.heading = Number(m.heading) || 0;
+        if (m.x !== undefined) {   // with SetNuiPlace the place does not come along
+          st.x = Number(m.x) || 0;
+          st.z = Number(m.z) || 0;
+          st.heading = Number(m.heading) || 0;
+        }
         if (m.blocks) st.voxels = blocks.take(m.blocks, m.number) || st.voxels;
         else blocks.check(m.number);
         if (m.voxels && typeof m.voxels === 'object') st.voxels = m.voxels;   // Day8Core before 0.7.232
+        if (m.x === undefined) { drawNext(); break; }
         header();
         draw();
         break;

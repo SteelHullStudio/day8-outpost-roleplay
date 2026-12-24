@@ -1,5 +1,6 @@
 local ready = Config.WaitForCharacter == false
 local snap = nil
+local fresh = true   -- something came in, or the page has nothing yet: look at everything with the next look
 local warned = false
 
 local function applyShown()
@@ -44,6 +45,7 @@ end
 RegisterNetEvent('d8-weather:syncState', function(s)
     if type(s) ~= 'table' then return end
     snap = s
+    fresh = true
     if not warned and type(s.ui) == 'table' and s.ui.showHudBadge ~= false then
         warned = true
         print('[orp-weather] d8-weather draws its own weather card as well: set UI.ShowHudBadge = false in d8-weather/config.lua')
@@ -72,16 +74,36 @@ end)
 
 RegisterNUICallback('ready', function(_, cb)
     cb({ ok = true })
+    fresh = true
     sendConfig()
 end)
 
-local function sample()
-    local ped = PlayerPedId()
-    local pos = ped and GetEntityCoords(ped)
-    if not pos then return nil end
-    local biome = call('GetBiomeAt', pos.x, pos.z) or 'pine_forest'
+-- Where the player is. GetPlayerPlace is only false while they stay within a metre; an older Day8 has the two natives.
+local place = rawget(_G, 'GetPlayerPlace')
+local x, y, z, biome = nil, nil, nil, nil
+
+-- True when there is a player; reads the biome again after a metre.
+local function whereNow()
+    local nx, ny, nz
+    if place then
+        nx, ny, nz = place(1, 360)
+        if nx == false then return x ~= nil end
+    else
+        local ped = PlayerPedId()
+        local pos = ped and GetEntityCoords(ped)
+        if pos then nx, ny, nz = pos.x, pos.y, pos.z end
+        if nx and x and math.abs(nx - x) < 1 and math.abs(ny - y) < 1 and math.abs(nz - z) < 1 then return true end
+    end
+    if not nx then return false end
+    x, y, z = nx, ny, nz
+    local now = call('GetBiomeAt', x, z) or 'pine_forest'
+    if now ~= biome then biome, fresh = now, true end
+    return true
+end
+
+local function sample(sheltered)
     local w = call('GetBiomeWeather', biome) or {}
-    local wind = call('GetWindAt', pos.x, pos.y + 1.5, pos.z) or {}
+    local wind = call('GetWindAt', x, y + 1.5, z) or {}
     local b = snap and type(snap.biomes) == 'table' and snap.biomes[biome] or {}
 
     local event = nil
@@ -100,20 +122,42 @@ local function sample()
         temp = b.temp or w.temp,
         wind = wind.speed or w.wind or 0,
         windDir = wind.dir or 0,
-        sheltered = call('IsUnderRoof', pos.x, pos.y + 1.0, pos.z) == true,
+        sheltered = sheltered,
         phenomena = b.phenomena,
         event = event and { kind = event.kind, left = event.remainingSec } or false,
     }
 end
 
+-- Does the page show anything of this that it did not show yet? What comes from d8-weather's state is new with every state.
+local SHOWN = { 'precip', 'fog', 'cloud', 'temp', 'wind', 'windDir', 'sheltered' }
+local function differs(a, b)
+    for _, k in ipairs(SHOWN) do if a[k] ~= b[k] then return true end end
+    return false
+end
+
+-- The weather itself changes slowly and is read every second look; a roof overhead is seen with every look.
 CreateThread(function()
     Wait(1000)
     sendConfig()
+    local interval = math.max(250, tonumber(Config.RefreshMs) or 1000)
+    local every, look, told = math.max(1, math.floor(2000 / interval)), 0, nil
+    local roof = rawget(_G, 'IsUnderRoof')
     while true do
-        if ready then
-            local msg = sample()
-            if msg then SendNUIMessage(msg) end
+        if ready and whereNow() then
+            look = look + 1
+            local ok, sheltered = nil, false
+            if roof then ok, sheltered = pcall(roof, x, y + 1.0, z) end
+            sheltered = ok and sheltered == true or false
+            if fresh or not told or look >= every then
+                look = 0
+                local msg = sample(sheltered)
+                if fresh or not told or differs(msg, told) then SendNUIMessage(msg) end
+                fresh, told = false, msg
+            elseif sheltered ~= told.sheltered then
+                told.sheltered = sheltered
+                SendNUIMessage(told)
+            end
         end
-        Wait(math.max(250, tonumber(Config.RefreshMs) or 1000))
+        Wait(interval)
     end
 end)

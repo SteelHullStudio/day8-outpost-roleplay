@@ -1,5 +1,5 @@
 name 'orp-minimap'
-version '0.2.10'
+version '0.2.11'
 author 'Steel Hull Studio'
 description 'The ORP minimap: terrain around the player, heading, coordinates, zoom, blips, players and the orp-map waypoint, above the ORP vitals'
 game_version '3.5'
