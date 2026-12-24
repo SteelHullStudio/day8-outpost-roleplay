@@ -25,7 +25,7 @@
     t.className = `toast ${type}`;
     t.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[type]}</svg>`
       + `<div>${m.title ? `<span class="toast-title">${esc(m.title)}</span>` : ''}<span class="toast-text">${colours(m.text)}</span></div>`
-      + `<span class="life" style="animation-duration:${seconds}s"></span>`;
+      + `<span class="life" style="animation-duration:${seconds}s;animation-timing-function:steps(${Math.max(1, Math.round(seconds * 10))})"></span>`;   // 10 steps a second: a smooth bar repaints the screen 60 times a second
     box.prepend(t);
     const live = [...box.children].filter((c) => !c.classList.contains('out'));
     live.slice(max).forEach(remove);

@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <title>HUD</title>
 <link rel="stylesheet" href="orp.css">
+<script src="orp-rig.js" defer></script>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -11,6 +12,7 @@
   <section class="compass" id="compass" hidden aria-label="Compass">
     <div class="compass-window">
       <div class="compass-strip" id="strip"></div>
+      <div class="compass-blips" id="blips" aria-hidden="true"></div>
       <span class="compass-needle" aria-hidden="true"></span>
     </div>
     <div class="compass-info">
@@ -20,6 +22,8 @@
       <span class="temp" id="temp" hidden></span>
     </div>
   </section>
+
+  <section class="conditions" id="conditions" hidden aria-label="Injuries and illnesses"></section>
 
   <section class="vitals" id="vitals" hidden aria-label="Vitals">
     <div class="vital" data-stat="health">
@@ -52,7 +56,14 @@
     </div>
     <div class="deltas" id="deltas" aria-live="polite"></div>
   </section>
+
+  <section class="voice" id="voice" hidden aria-label="Voice">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14.5a3.2 3.2 0 0 0 3.2-3.2V5.2a3.2 3.2 0 0 0-6.4 0v6.1a3.2 3.2 0 0 0 3.2 3.2zm5.6-3.3a5.6 5.6 0 0 1-11.2 0H4.6a7.4 7.4 0 0 0 6.5 7.3V21h1.8v-2.5a7.4 7.4 0 0 0 6.5-7.3z"/></svg>
+    <span class="voice-range" id="voice-range"></span>
+    <span class="voice-radio" id="voice-radio" hidden></span>
+  </section>
 </div>
+<script src="orp-icons.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

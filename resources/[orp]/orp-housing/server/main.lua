@@ -4,6 +4,12 @@ local alerted = {}
 
 local function native(name) return rawget(_G, name) end
 local function reply(s, t) if type(s) == 'number' and s > 0 then SendChatMessage(s, t) end end
+
+local function notify(s, t, kind)
+    if type(s) ~= 'number' or s <= 0 then return end
+    local n = rawget(_G, 'Notify')
+    if n then n(s, t, { type = kind or 'info' }) else SendChatMessage(s, t) end
+end
 local function cur(n) return '$' .. tostring(math.floor(n)) end
 local function period() return Config.RentPeriodHours * 3600 end
 
@@ -191,10 +197,12 @@ local function evict(propId, target, why)
     local id = charId(target)
     if not id then return false, 'unknown player' end
     if not leave(id, propId, why or 'evicted') then return false, 'not a resident' end
-    reply(sourceOf(id), ('[ff4040]You have been evicted from %s.[-]'):format(props[propId] and props[propId].label or propId))
+    notify(sourceOf(id), ('You have been evicted from %s.'):format(props[propId] and props[propId].label or propId), 'error')
     return true
 end
 
+-- Every period is owed: a missed rent is taken later too, as far as the bank allows (a payment no longer wipes the
+-- periods that were skipped). More than MaxArrears unpaid periods is an eviction.
 local function collectRent(now)
     now = now or os.time()
     local charged, missed, evicted = 0, 0, 0
@@ -202,10 +210,17 @@ local function collectRent(now)
         for key, r in pairs(state(p.id).residents) do
             local id = key:sub(2)
             local guard = 0
-            while r.kind == 'rent' and r.paidUntil and r.paidUntil <= now and guard < 10 do
+            while r and r.kind == 'rent' and r.paidUntil and r.paidUntil <= now and guard < 10 do
                 guard = guard + 1
-                local ok = pay(id, p.rent, 'rent ' .. p.id)
-                local arrears = ok and 0 or (r.arrears or 0) + 1
+                local owed = (r.arrears or 0) + 1
+                local paid = 0
+                if (p.rent or 0) <= 0 then
+                    paid = owed
+                else
+                    local n = math.min(owed, math.floor((core:GetMoney(id, 'bank') or 0) / p.rent))
+                    if n >= 1 and pay(id, n * p.rent, 'rent ' .. p.id) then paid = n end
+                end
+                local arrears = owed - paid
                 r = update(p.id, function(s)
                     local x = s.residents[key]
                     if not x then return nil end
@@ -213,12 +228,15 @@ local function collectRent(now)
                     return x
                 end)
                 if not r then break end
-                if ok then
+                if paid > 0 and (p.rent or 0) > 0 then
                     charged = charged + 1
-                    reply(sourceOf(id), ('Rent for %s: %s from your bank.'):format(p.label, cur(p.rent)))
-                else
+                    notify(sourceOf(id), paid > 1 and ('Rent for %s: %s from your bank, %d unpaid periods included.'):format(p.label, cur(paid * p.rent), paid - 1)
+                        or ('Rent for %s: %s from your bank.'):format(p.label, cur(p.rent)))
+                end
+                if arrears > 0 then
                     missed = missed + 1
-                    reply(sourceOf(id), ('[ff4040]Rent for %s missed (%d of %d).[-] Put money on your bank.'):format(p.label, arrears, Config.MaxArrears))
+                    notify(sourceOf(id), ('Rent for %s: %d period%s unpaid (%d allowed). Put money on your bank.'):format(p.label, arrears,
+                        arrears == 1 and '' or 's', Config.MaxArrears), 'error')
                     if arrears > Config.MaxArrears then
                         evict(p.id, id, 'rent not paid')
                         evicted = evicted + 1
@@ -306,17 +324,17 @@ end, { help = 'Houses and rooms, free or taken, with prices and distance' })
 
 RegisterCommand('rent', function(source, args)
     local p = here(source)
-    if not p or (args[1] and args[1] ~= p.id) then return reply(source, 'Stand on the property you want to rent (/properties).') end
+    if not p or (args[1] and args[1] ~= p.id) then return notify(source, 'Stand on the property you want to rent (/properties).', 'error') end
     local ok, res = rent(source, p.id)
-    if not ok then return reply(source, 'Not rented: ' .. tostring(res)) end
-    reply(source, ('You rent %s%s. %s every %d h from your bank.'):format(p.label, res and (', room ' .. res) or '', cur(p.rent), Config.RentPeriodHours))
+    if not ok then return notify(source, 'Not rented: ' .. tostring(res), 'error') end
+    notify(source, ('You rent %s%s. %s every %d h from your bank.'):format(p.label, res and (', room ' .. res) or '', cur(p.rent), Config.RentPeriodHours), 'success')
 end, { help = 'Rents the property you stand on', params = { { name = 'property', help = 'optional' } } })
 
 RegisterCommand('buyproperty', function(source, args)
     local p = here(source)
-    if not p or (args[1] and args[1] ~= p.id) then return reply(source, 'Stand on the house you want to buy (/properties).') end
+    if not p or (args[1] and args[1] ~= p.id) then return notify(source, 'Stand on the house you want to buy (/properties).', 'error') end
     local ok, err = buy(source, p.id)
-    reply(source, ok and ('You own %s. Give keys with /givekey.'):format(p.label) or ('Not bought: ' .. tostring(err)))
+    notify(source, ok and ('You own %s. Give keys with /givekey.'):format(p.label) or ('Not bought: ' .. tostring(err)), ok and 'success' or 'error')
 end, { help = 'Buys the house you stand on', params = { { name = 'property', help = 'optional' } } })
 
 RegisterCommand('myproperties', function(source)
@@ -324,36 +342,37 @@ RegisterCommand('myproperties', function(source)
     if #list == 0 then return reply(source, 'You have no home. /properties') end
     for _, h in ipairs(list) do
         reply(source, ('%s: %s%s, %s'):format(h.id, h.label, h.room and (' room ' .. h.room) or '',
-            h.kind == 'own' and 'owned' or ('rent paid until ' .. os.date('%d-%m %H:%M', h.paidUntil) .. (h.arrears > 0 and (', ' .. h.arrears .. ' missed') or ''))))
+            h.kind == 'own' and 'owned' or ('rent paid until ' .. os.date('%d-%m %H:%M', h.paidUntil) .. ((h.arrears or 0) > 0 and (', ' .. h.arrears .. ' unpaid') or ''))))
     end
 end, { help = 'Your homes' })
 
 RegisterCommand('moveout', function(source, args)
-    if not args[1] then return reply(source, 'Usage: /moveout <property>') end
+    if not args[1] then return notify(source, 'Usage: /moveout <property>', 'error') end
     local ok, err = moveOut(source, args[1])
-    reply(source, ok and 'You moved out.' or ('Not moved out: ' .. tostring(err)))
+    notify(source, ok and 'You moved out.' or ('Not moved out: ' .. tostring(err)), ok and 'success' or 'error')
 end, { help = 'Ends your rent', params = { { name = 'property' } } })
 
 RegisterCommand('sellproperty', function(source, args)
-    if not args[1] then return reply(source, 'Usage: /sellproperty <property>') end
+    if not args[1] then return notify(source, 'Usage: /sellproperty <property>', 'error') end
     local ok, res = sell(source, args[1])
-    reply(source, ok and ('Sold to the city for %s.'):format(cur(res)) or ('Not sold: ' .. tostring(res)))
+    notify(source, ok and ('Sold to the city for %s.'):format(cur(res)) or ('Not sold: ' .. tostring(res)), ok and 'success' or 'error')
 end, { help = 'Sells your house to the city', params = { { name = 'property' } } })
 
 RegisterCommand('givekey', function(source, args)
     local target, p = targetArg(args[1]), args[2]
-    if type(target) ~= 'number' or not p then return reply(source, 'Usage: /givekey <player id> <property>') end
+    if type(target) ~= 'number' or not p then return notify(source, 'Usage: /givekey <player id> <property>', 'error') end
     local ok, err = giveKey(source, target, p)
-    if not ok then return reply(source, 'No key given: ' .. tostring(err)) end
-    reply(source, 'Key given.')
-    reply(target, ('%s gave you a key to %s.'):format(nameOf(charId(source)), props[p].label))
+    if not ok then return notify(source, 'No key given: ' .. tostring(err), 'error') end
+    notify(source, ('Key to %s given to %s.'):format(props[p].label, nameOf(charId(target))), 'success')
+    notify(target, ('%s gave you a key to %s.'):format(nameOf(charId(source)), props[p].label), 'success')
 end, { help = 'Gives a key to your house', params = { { name = 'id' }, { name = 'property' } } })
 
 RegisterCommand('takekey', function(source, args)
     local target, p = targetArg(args[1]), args[2]
-    if not target or not p then return reply(source, 'Usage: /takekey <player id or SteamID64> <property>') end
+    if not target or not p then return notify(source, 'Usage: /takekey <player id or SteamID64> <property>', 'error') end
     local ok, err = takeKey(source, target, p)
-    reply(source, ok and 'Key taken back.' or ('Not taken: ' .. tostring(err)))
+    notify(source, ok and 'Key taken back.' or ('Not taken: ' .. tostring(err)), ok and 'success' or 'error')
+    if ok then notify(type(target) == 'number' and target or sourceOf(target), ('Your key to %s was taken back.'):format(props[p].label), 'error') end
 end, { help = 'Takes a key back', params = { { name = 'id' }, { name = 'property' } } })
 
 RegisterCommand('evict', function(source, args)
@@ -363,9 +382,44 @@ RegisterCommand('evict', function(source, args)
     reply(source, ok and 'Evicted.' or ('Not evicted: ' .. tostring(err)))
 end, { ace = 'orp.admin', help = 'Evicts a resident (admins)', params = { { name = 'id' }, { name = 'property' } } })
 
+local function propertyMenu(source, p, s, r, keyHolder)
+    local items = {}
+    local sub
+    if r then
+        sub = r.kind == 'own' and 'Your home' or ('Rent paid until %s%s'):format(os.date('%d-%m %H:%M', r.paidUntil),
+            (r.arrears or 0) > 0 and (', %d unpaid'):format(r.arrears) or '')
+        items[#items + 1] = { label = 'Give a key', icon = 'K', command = 'givekey {id} ' .. p.id,
+            inputs = { { name = 'id', label = 'Player id', type = 'number', min = 1, max = 100000 } } }
+        items[#items + 1] = { label = 'Take a key back', icon = 'K', command = 'takekey {id} ' .. p.id,
+            inputs = { { name = 'id', label = 'Player id', type = 'number', min = 1, max = 100000 } } }
+        if r.kind == 'own' then
+            items[#items + 1] = { label = 'Sell to the city', icon = '$', command = 'sellproperty ' .. p.id,
+                confirm = ('Sell %s to the city? This cannot be undone.'):format(p.label) }
+        else
+            items[#items + 1] = { label = 'Move out', icon = 'x', command = 'moveout ' .. p.id,
+                confirm = ('End your rent of %s?'):format(p.label) }
+        end
+    elseif keyHolder then
+        sub = 'You have a key'
+        items[#items + 1] = { label = 'You have a key to this place', disabled = true }
+    else
+        sub = status(p, s)
+        items[#items + 1] = { label = 'Rent', icon = 'R', right = cur(p.rent), command = 'rent',
+            description = ('Every %d h from your bank'):format(Config.RentPeriodHours),
+            confirm = ('Rent %s for %s every %d h?'):format(p.label, cur(p.rent), Config.RentPeriodHours) }
+        if p.price then
+            items[#items + 1] = { label = 'Buy', icon = '$', right = cur(p.price), command = 'buyproperty',
+                confirm = ('Buy %s for %s from your bank?'):format(p.label, cur(p.price)) }
+        end
+    end
+    local ok, res = pcall(function() return exports['orp-target']:OpenMenu(source, { title = p.label, subtitle = sub, items = items }) end)
+    return ok and res == true
+end
+
 local function pressed(source, p)
     local s, id = state(p.id), charId(source)
     local r = id and s.residents['s' .. id]
+    if propertyMenu(source, p, s, r, not r and id and hasAccess(id, p.id)) then return end
     local n = native('Notify')
     local function tell(t, kind) if n then n(source, t, { type = kind or 'info' }) else reply(source, t) end end
     if r then
@@ -396,7 +450,7 @@ AddEventHandler('zoneEnter', function(player, zone)
     if alerted[k] and os.time() - alerted[k] < Config.TrespassCooldownMinutes * 60 then return end
     alerted[k] = os.time()
     for key in pairs(s.residents) do
-        reply(sourceOf(key:sub(2)), ('%s is on your property (%s).'):format(GetPlayerName(player.source) or 'Someone', p.label))
+        notify(sourceOf(key:sub(2)), ('%s is on your property (%s).'):format(GetPlayerName(player.source) or 'Someone', p.label))
     end
 end)
 

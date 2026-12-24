@@ -1,6 +1,6 @@
 -- orp-chat settings
 Config = {
-    -- Key that opens the chat (FiveM key names: T, Y, RETURN, ...). Players can change it in their key settings.
+    -- Key that opens the chat (key names: T, Y, RETURN, ...). Players can change it in their key settings.
     OpenKey = 'T',
     -- Lines kept on screen and in the scroll-back
     MaxLines = 80,
@@ -19,6 +19,8 @@ Config = {
     ActionRange = 20,
     -- /ooc: out of character, to everyone, under the player's own (Steam) name. Set to false to turn it off.
     Ooc = true,
+    -- Seconds between two /ooc messages from one player
+    OocCooldownSec = 5,
     -- Colours of the lines (hex, without #)
     Colors = { Local = 'eceef1', Name = 'f5ebe2', Me = 'c58af9', Do = '8ab4f8', Ooc = '9aa1ab' },
 }

@@ -14,6 +14,94 @@ Config = {
     -- true: new players get the character screen (players with the Day8 Launcher, Day8Core 0.7.38+);
     -- /register keeps working for everyone else
     UseScreen = true,
+    -- Minutes a player must wait after switching character before they can switch again (/character)
+    SwitchCooldownMinutes = 5,
+
+    -- Starter kit: a step in the character screen where a new character picks one pack.
+    -- The server only reads the packs from here; the screen sends nothing but the pack id.
+    -- Items are the game's own (items.xml / orp-items) and are shown with the game's own icons.
+    StarterKits = {
+        -- false: no starter kit step and nothing is given
+        Enabled = true,
+        -- true: a character deleted and made again in the same slot may pick a pack again
+        AgainAfterDelete = false,
+        -- Seconds after the first spawn before the pack is handed over (lets the teleport finish)
+        GiveDelaySeconds = 3,
+        -- One entry per pack, shown in this order.
+        --   id          = fixed name, stored with the character (letters, digits, - and _)
+        --   label       = what players see; description = one or two short sentences
+        --   suits       = jobs or play styles it fits (shown as small tags)
+        --   money       = cash put in the character's wallet (0 or leave out for none)
+        --   items       = { name = the game's item name, count, quality = 1..6 for tools and weapons }
+        -- What does not fit in the bag and toolbelt drops at the player's feet.
+        Packs = {
+            {
+                id = 'survivor', label = 'Survivor',
+                description = 'Food, water and a knife to get through the first days on your own.',
+                suits = { 'Everyone', 'Gathering jobs' }, money = 150,
+                items = {
+                    { name = 'meleeWpnBladeT1HuntingKnife', count = 1, quality = 2 },
+                    { name = 'meleeToolTorch', count = 1 },
+                    { name = 'drinkJarBoiledWater', count = 4 },
+                    { name = 'foodCanChili', count = 2 },
+                    { name = 'foodCanBeef', count = 1 },
+                    { name = 'medicalFirstAidBandage', count = 2 },
+                },
+            },
+            {
+                id = 'builder', label = 'Builder',
+                description = 'A hammer and the first wood, nails and iron for a home or a shop front.',
+                suits = { 'Housing', 'Construction' }, money = 50,
+                items = {
+                    { name = 'meleeToolRepairT1ClawHammer', count = 1, quality = 2 },
+                    { name = 'resourceWood', count = 100 },
+                    { name = 'resourceNail', count = 50 },
+                    { name = 'resourceForgedIron', count = 20 },
+                    { name = 'drinkJarBoiledWater', count = 2 },
+                    { name = 'foodCanBeef', count = 1 },
+                },
+            },
+            {
+                id = 'medic', label = 'Medic',
+                description = 'Bandages, splints and medicine to patch yourself and others up.',
+                suits = { 'EMS', 'Helping others' }, money = 75,
+                items = {
+                    { name = 'medicalFirstAidKit', count = 2 },
+                    { name = 'medicalFirstAidBandage', count = 6 },
+                    { name = 'medicalSplint', count = 2 },
+                    { name = 'drugPainkillers', count = 3 },
+                    { name = 'drugAntibiotics', count = 2 },
+                    { name = 'drinkJarBoiledWater', count = 2 },
+                },
+            },
+            {
+                id = 'farmer', label = 'Farmer',
+                description = 'Seeds, a shovel and a meal to start your own field.',
+                suits = { 'Farming', 'Cooking' }, money = 75,
+                items = {
+                    { name = 'meleeToolShovelT1IronShovel', count = 1, quality = 2 },
+                    { name = 'plantedCorn1', count = 6 },
+                    { name = 'plantedPotato1', count = 6 },
+                    { name = 'plantedBlueberry1', count = 4 },
+                    { name = 'drinkJarBoiledWater', count = 3 },
+                    { name = 'foodBakedPotato', count = 2 },
+                },
+            },
+            {
+                id = 'mechanic', label = 'Mechanic',
+                description = 'A wrench, repair kits and parts to keep the city\'s vehicles running.',
+                suits = { 'Mechanic', 'Vehicles' }, money = 50,
+                items = {
+                    { name = 'meleeToolSalvageT1Wrench', count = 1, quality = 2 },
+                    { name = 'resourceRepairKit', count = 3 },
+                    { name = 'resourceMechanicalParts', count = 6 },
+                    { name = 'resourceDuctTape', count = 4 },
+                    { name = 'resourceSpring', count = 4 },
+                    { name = 'drinkJarBoiledWater', count = 2 },
+                },
+            },
+        },
+    },
 
     -- What players can pick on the character screen. Remove entries to limit the choice.
     -- id = the game's own name; label = what players see; color = the swatch colour

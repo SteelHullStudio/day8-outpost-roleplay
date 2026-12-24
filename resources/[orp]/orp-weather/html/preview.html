@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Weather</title>
+<link rel="stylesheet" href="orp.css">
+<link rel="stylesheet" href="../../orp-hud/html/style.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<!-- The ORP HUD from orp-hud, to check the layout against it -->
+<div class="orp-hud" id="root">
+  <section class="compass" id="compass" hidden aria-label="Compass">
+    <div class="compass-window">
+      <div class="compass-strip" id="strip"></div>
+      <div class="compass-blips" id="blips" aria-hidden="true"></div>
+      <span class="compass-needle" aria-hidden="true"></span>
+    </div>
+    <div class="compass-info">
+      <span class="place" id="place"></span>
+      <span class="sep" aria-hidden="true"></span>
+      <span class="clock" id="clock"></span>
+      <span class="temp" id="temp" hidden></span>
+    </div>
+  </section>
+
+  <section class="conditions" id="conditions" hidden aria-label="Injuries and illnesses"></section>
+
+  <section class="vitals" id="vitals" hidden aria-label="Vitals">
+    <div class="vital" data-stat="health">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7.5-4.6-9.6-9.3C.9 8.3 3 4.5 6.7 4.5c2.1 0 3.6 1.1 5.3 3 1.7-1.9 3.2-3 5.3-3 3.7 0 5.8 3.8 4.3 7.2C19.5 16.4 12 21 12 21z"/></svg>
+      <div class="bar"><i></i></div><span class="num"></span>
+    </div>
+    <div class="vital" data-stat="stamina">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 2 4 13.5h6.2L9 22l10-12.2h-6.3z"/></svg>
+      <div class="bar"><i></i></div><span class="num"></span>
+    </div>
+    <div class="vital" data-stat="food">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 2v8.2c0 1.5 1 2.6 2.2 2.9V22h2V13.1c1.3-.3 2.3-1.4 2.3-2.9V2h-1.8v7h-1.2V2H8.8v7H7.6V2zM17.2 2c-1.9 1.2-3 3.7-3 6.6 0 2.4.9 3.9 2.3 4.5V22h2V2z"/></svg>
+      <div class="bar"><i></i></div><span class="num"></span>
+    </div>
+    <div class="vital" data-stat="water">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5S5.5 10 5.5 14.6a6.5 6.5 0 0 0 13 0C18.5 10 12 2.5 12 2.5z"/></svg>
+      <div class="bar"><i></i></div><span class="num"></span>
+    </div>
+  </section>
+
+  <section class="hud" id="hud" hidden>
+    <div class="hud-job">
+      <span class="duty" id="duty" hidden></span>
+      <span class="job" id="job"></span>
+    </div>
+    <div class="hud-money">
+      <div class="money-row" id="row-cash"><span class="money-label">Cash</span><span class="money-value" id="cash"></span></div>
+      <div class="money-row" id="row-bank"><span class="money-label">Bank</span><span class="money-value" id="bank"></span></div>
+      <div class="money-row black" id="row-black" hidden><span class="money-label">Black</span><span class="money-value" id="black"></span></div>
+    </div>
+    <div class="deltas" id="deltas" aria-live="polite"></div>
+  </section>
+</div>
+<div class="orp-weather">
+  <section class="wx" id="wx" hidden aria-label="Weather">
+    <div class="wx-line">
+      <span class="wx-icon" id="wx-icon" aria-hidden="true"></span>
+      <span class="wx-cond" id="wx-cond"></span>
+      <span class="wx-sep" aria-hidden="true"></span>
+      <span class="wx-temp" id="wx-temp"></span>
+      <span class="wx-sep" id="wx-wind-sep" aria-hidden="true"></span>
+      <span class="wx-wind" id="wx-wind"></span>
+      <span class="wx-sep" id="wx-shelter-sep" aria-hidden="true"></span>
+      <span class="wx-shelter" id="wx-shelter"></span>
+    </div>
+    <div class="wx-alert" id="wx-alert" hidden><i aria-hidden="true"></i><span id="wx-alert-text"></span></div>
+  </section>
+</div>
+<script src="../../orp-hud/html/app.js"></script>
+<script src="app.js"></script>
+<script src="preview.js"></script>
+</body>
+</html>

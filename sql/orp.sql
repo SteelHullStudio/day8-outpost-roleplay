@@ -1,4 +1,4 @@
--- Outpost Roleplay (ORP) MariaDB / MySQL schema for use with RuisSoftware/day8-mysql.
+-- Outpost Roleplay (ORP) MariaDB / MySQL schema for use with SteelHullStudio/day8-mysql.
 -- Import once into your MariaDB database: mysql -u <user> -p <db> < sql/orp.sql
 
 CREATE TABLE IF NOT EXISTS orp_characters (

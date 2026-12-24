@@ -18,19 +18,35 @@
 
   const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
   const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-  const STEPS = [
+  const BASE_STEPS = [
     { id: 'identity', label: 'Identity' },
     { id: 'appearance', label: 'Appearance' },
     { id: 'body', label: 'Body' },
     { id: 'clothing', label: 'Clothing' },
     { id: 'review', label: 'Review' },
   ];
+  const KIT_STEP = { id: 'kit', label: 'Starter kit' };
+  let STEPS = BASE_STEPS;
+  const QNAME = ['', 'Faulty', 'Poor', 'Good', 'Fine', 'Superior', 'Masterwork'];
 
   const state = {
     server: '', maxSlots: 3, slots: [], selected: null,
     options: null, rules: { nameMin: 2, nameMax: 20, minAge: 18, maxAge: 90, year: new Date().getFullYear() },
-    view: 'select', step: 0, reached: 0, draft: null, busy: false,
+    view: 'select', step: 0, reached: 0, draft: null, busy: false, kits: null,
   };
+
+  // Item icons come from the player's own game, the same way the inventory gets them.
+  const icons = {};
+  // In parts (orp-icons.js): an icon too big for one answer stays missing, the others still come.
+  function loadIcons(names) {
+    const missing = [...new Set(names.filter((n) => n && !(n in icons)))];
+    if (!missing.length || !window.ORPIcons) return;
+    missing.forEach((n) => { icons[n] = null; });
+    window.ORPIcons.request(post, missing, (map) => {
+      Object.assign(icons, map);
+      if (state.view === 'create' && STEPS[state.step] && STEPS[state.step].id === 'kit') renderStep();
+    });
+  }
 
   async function post(name, data = {}) {
     if (preview) return (window.ORP_PREVIEW && window.ORP_PREVIEW.reply(name, data, state)) || { ok: true };
@@ -117,38 +133,51 @@
     return svg;
   }
 
+  function citizenNo(c) {
+    const raw = String(c.citizenid || c.id || c.name || '');
+    let h = 0;
+    for (const ch of raw) h = (h * 33 + ch.charCodeAt(0)) >>> 0;
+    return String(h % 90 + 10) + '-' + String(h % 9000 + 1000);
+  }
+
   function renderSlots() {
     const box = $('slots');
     box.replaceChildren();
     for (let i = 1; i <= state.maxSlots; i++) {
       const c = state.slots.find((s) => s.slot === i && !s.empty);
+      const fileNo = 'FILE ' + String(i).padStart(2, '0');
       if (!c) {
         box.append(el('button', { class: 'slot empty', 'data-slot': i, onclick: () => startCreate(i) },
-          el('div', { class: 'avatar', 'aria-hidden': 'true', text: '+' }),
-          el('div', { class: 'slot-main' },
-            el('div', { class: 'slot-name', text: 'New character' }),
-            el('div', { class: 'slot-job', text: `Slot ${i} is free` }))));
+          el('div', { class: 'file-tab' }, el('span', { text: fileNo }), el('span', { class: 'file-state', text: 'empty' })),
+          el('div', { class: 'file-empty' },
+            el('div', { class: 'avatar', 'aria-hidden': 'true', text: '+' }),
+            el('div', { class: 'slot-name', text: 'New file' }),
+            el('div', { class: 'slot-job', text: `slot ${i} is free · create a character` }))));
         continue;
       }
       const pressed = state.selected === i;
       const job = [c.job, c.grade].filter(Boolean).join(' · ');
-      const meta = [ago(c.lastPlayed), playtime(c.playtime)].filter(Boolean).join(' · ');
+      const field = (k, v, cls) => el('div', { class: 'field' + (cls ? ' ' + cls : '') }, el('span', { text: k }), el('b', { text: v }));
       box.append(el('div', {
         class: 'slot', role: 'button', tabindex: '0', 'data-slot': i, 'aria-pressed': String(pressed),
         onclick: () => select(i),
         ondblclick: () => { select(i); play(); },
         onkeydown: (e) => { if (e.key === 'Enter') { select(i); play(); } else if (e.key === ' ') { e.preventDefault(); select(i); } },
       },
-        el('div', { class: 'avatar', 'aria-hidden': 'true', text: initials(c.name) }),
-        el('div', { class: 'slot-main' },
-          el('div', { class: 'slot-name', text: c.name }),
-          el('div', { class: 'slot-job', text: job || 'Unemployed' }),
-          el('div', { class: 'slot-stats' },
-            el('div', { class: 'stat' }, el('b', { text: money.format(c.cash || 0) }), el('span', { text: 'Cash' })),
-            el('div', { class: 'stat' }, el('b', { text: money.format(c.bank || 0) }), el('span', { text: 'Bank' }))),
-          meta ? el('div', { class: 'slot-meta', text: meta }) : null),
+        el('div', { class: 'file-tab' }, el('span', { text: fileNo }), el('span', { class: 'file-state', text: pressed ? 'selected' : 'on file' })),
+        el('div', { class: 'file-who' },
+          el('div', { class: 'avatar', 'aria-hidden': 'true' }, el('span', { text: initials(c.name) })),
+          el('div', { class: 'slot-main' },
+            el('div', { class: 'slot-id', text: 'ID ' + citizenNo(c) }),
+            el('div', { class: 'slot-name', text: c.name }),
+            el('div', { class: 'slot-job', text: job || 'Unemployed' }))),
+        el('div', { class: 'slot-stats' },
+          field('cash', money.format(c.cash || 0)),
+          field('bank', money.format(c.bank || 0)),
+          field('last seen', (ago(c.lastPlayed) || '—').replace(/^Played /, '').replace('Never played', 'never')),
+          field('played', (playtime(c.playtime) || '—').replace(/ played$/, ''))),
         el('button', {
-          class: 'orp-btn orp-btn-ghost slot-delete', title: 'Delete character', 'aria-label': `Delete ${c.name}`,
+          class: 'slot-delete', title: 'Delete character', 'aria-label': `Delete ${c.name}`,
           onclick: (e) => { e.stopPropagation(); confirmDelete(c); },
         }, trashIcon())));
     }
@@ -245,6 +274,7 @@
       },
       body: { weight: 0, height: 0, muscle: 0 },
       clothing: { head: '', body: '', hands: '', feet: '' },
+      kit: null,
     };
     state.step = 0;
     state.reached = 0;
@@ -361,8 +391,20 @@
     return '';
   }
 
+  function kitClaimed(slot) {
+    const k = state.kits;
+    return !!(k && k.claimed && k.claimed[String(slot)]);
+  }
+
+  function packOf(id) { return state.kits && state.kits.packs.find((p) => p.id === id); }
+
   function validateStep() {
     const d = state.draft;
+    if (STEPS[state.step].id === 'kit') {
+      errors.kit = kitClaimed(d.slot) || packOf(d.kit) ? '' : 'Choose one pack to continue';
+      if (errors.kit) renderStep();
+      return !errors.kit;
+    }
     if (STEPS[state.step].id !== 'identity') return true;
     errors.firstname = checkName(d.firstname);
     errors.lastname = checkName(d.lastname);
@@ -431,6 +473,67 @@
     return box;
   }
 
+  function kitSlot(it) {
+    const q = it.quality ? Math.min(6, it.quality) : 0;
+    const node = el('div', { class: 'orp-slot kit-slot', 'data-q': q ? String(q) : null });
+    const src = icons[it.icon || it.name];
+    node.append(src ? el('img', { src, alt: '' }) : el('div', { class: 'ph', text: it.label || it.name }));
+    if (it.count > 1) node.append(el('span', { class: 'cnt', text: String(it.count) }));
+    node.addEventListener('mouseenter', (e) => showTip(it, e));
+    node.addEventListener('mousemove', moveTip);
+    node.addEventListener('mouseleave', hideTip);
+    return node;
+  }
+
+  function packCard(p, picked) {
+    const choose = () => {
+      state.draft.kit = p.id;
+      errors.kit = '';
+      renderStep();
+    };
+    return el('div', {
+      class: `kit${picked ? ' is-picked' : ''}`, role: 'radio', tabindex: '0', 'aria-checked': String(picked), 'data-kit': p.id,
+      onclick: choose,
+      onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(); } },
+    },
+      el('div', { class: 'kit-top' },
+        el('span', { class: 'kit-radio', 'aria-hidden': 'true' }),
+        el('div', { class: 'kit-title' },
+          el('b', { text: p.label }),
+          el('div', { class: 'kit-suits' }, (p.suits || []).map((t) => el('span', { class: 'kit-tag', text: t })))),
+        p.money > 0 ? el('div', { class: 'kit-money', title: 'Cash in your wallet' }, el('b', { text: money.format(p.money) }), el('span', { text: 'Cash' })) : null),
+      p.description ? el('p', { class: 'kit-desc', text: p.description }) : null,
+      el('div', { class: 'kit-items' }, p.items.map(kitSlot)));
+  }
+
+  const esc = (v) => String(v == null ? '' : v).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  function showTip(it, e) {
+    const tip = $('tip');
+    if (!tip) return;
+    const meta = [];
+    if (it.quality) {
+      const q = Math.min(6, it.quality);
+      meta.push(`<span class="q" style="color:var(--orp-q${q})">${QNAME[q] || `Quality ${q}`} · ${q}</span>`);
+    }
+    const stack = it.stack > 1 && it.stack < 100000 ? ` / ${it.stack}` : '';
+    meta.push(`<span>${it.count}${stack}</span>`);
+    if (it.group) meta.push(`<span>${esc(String(it.group).split(',')[0])}</span>`);
+    tip.innerHTML = `<h3>${esc(it.label || it.name)}</h3><div class="meta">${meta.join('')}</div>` + (it.description ? `<p>${esc(String(it.description).replace(/\\n/g, '\n'))}</p>` : '');
+    tip.style.display = 'block';
+    moveTip(e);
+  }
+  function moveTip(e) {
+    const tip = $('tip');
+    if (!tip) return;
+    const w = tip.offsetWidth, h = tip.offsetHeight;
+    let x = e.clientX + 18, y = e.clientY + 18;
+    if (x + w > innerWidth - 8) x = e.clientX - w - 18;
+    if (y + h > innerHeight - 8) y = e.clientY - h - 18;
+    tip.style.left = `${x}px`; tip.style.top = `${y}px`;
+  }
+  function hideTip() { const tip = $('tip'); if (tip) tip.style.display = 'none'; }
+
   const views = {
     identity() {
       const d = state.draft, r = state.rules;
@@ -491,6 +594,23 @@
       };
       return [part('head', 'Head'), part('body', 'Body'), part('hands', 'Hands'), part('feet', 'Feet')];
     },
+    kit() {
+      const d = state.draft, k = state.kits;
+      if (kitClaimed(d.slot)) {
+        const had = packOf(k.claimed[String(d.slot)]);
+        return [el('div', { class: 'review-note', text: `This slot already received the ${had ? had.label : ''} starter kit once. A new character here starts without one.` })];
+      }
+      const names = [];
+      k.packs.forEach((p) => p.items.forEach((it) => names.push(it.icon || it.name)));
+      loadIcons(names);
+      return [
+        el('div', { class: 'field-head kit-head' },
+          el('span', { class: 'orp-label', text: 'Choose one pack' }),
+          el('span', { class: 'orp-error', text: errors.kit || '' })),
+        el('div', { class: 'kits', role: 'radiogroup', 'aria-label': 'Starter packs' }, k.packs.map((p) => packCard(p, d.kit === p.id))),
+        el('div', { class: 'review-note', text: 'You get the pack once, in your backpack, right after you arrive in the city. What does not fit is dropped at your feet.' }),
+      ];
+    },
     review() {
       const d = state.draft, a = d.appearance, o = state.options, b = d.body;
       const dob = d.year ? `${d.day} ${MONTHS[d.month - 1]} ${d.year}` : '—';
@@ -508,9 +628,13 @@
         ['Build', shape(b.muscle, 'Lean', 'Strong')],
         ['Clothing', ['head', 'body', 'hands', 'feet'].map((k) => labelOf(o.outfits && o.outfits[k], d.clothing[k])).filter((l) => l !== '—').join(', ') || 'Standard'],
       ];
+      if (state.kits) {
+        const p = packOf(d.kit);
+        rows.push(['Starter kit', kitClaimed(d.slot) ? 'Already received' : p ? p.label : '—']);
+      }
       return [
         el('dl', { class: 'review' }, rows.flatMap(([k, v]) => [el('dt', { text: k }), el('dd', { text: v })])),
-        el('div', { class: 'review-note', text: 'You start with the city\'s starting money, no job and a few basics. The job centre is the place to begin.' }),
+        el('div', { class: 'review-note', text: state.kits && !kitClaimed(d.slot) ? 'You start with the city\'s starting money, no job and the starter kit you chose. The job centre is the place to begin.' : 'You start with the city\'s starting money, no job and a few basics. The job centre is the place to begin.' }),
       ];
     },
   };
@@ -519,6 +643,10 @@
     renderSteps();
     const body = $('step-body');
     const keepScroll = body.scrollTop;
+    const active = document.activeElement;
+    const focusId = active && active.tagName === 'INPUT' && body.contains(active) ? active.id : null;
+    const caret = focusId ? [active.selectionStart, active.selectionEnd] : null;
+    hideTip();
     body.replaceChildren(...views[STEPS[state.step].id]().filter(Boolean));
     body.scrollTop = STEPS[state.step].id === body.dataset.step ? keepScroll : 0;
     body.dataset.step = STEPS[state.step].id;
@@ -528,6 +656,14 @@
     $('create-error').textContent = '';
     setHeader();
     renderCard();
+    const again = focusId && document.getElementById(focusId);
+    if (again) {
+      again.focus();
+      try { again.setSelectionRange(caret[0], caret[1]); } catch { /* not a text field */ }
+    } else if (STEPS[state.step].id === 'identity' && !state.draft.firstname && !document.querySelector('.dd-list')) {
+      const f = document.getElementById('f-firstname');
+      if (f) f.focus();
+    }
   }
 
   function heightCm(v) { return Math.round((state.draft && state.draft.male === false ? 166 : 178) + v * 0.14); }
@@ -620,10 +756,16 @@
       slot: d.slot, firstname: d.firstname.trim(), lastname: d.lastname.trim(),
       dob: `${d.year}-${String(d.month).padStart(2, '0')}-${String(d.day).padStart(2, '0')}`,
       male: d.male, appearance: d.appearance, body: d.body, clothing: d.clothing,
+      kit: d.kit,
     });
     state.busy = false;
     if (r && r.ok === false) {
-      if (r.field === 'name' || r.field === 'dob') {
+      const kitAt = STEPS.findIndex((x) => x.id === 'kit');
+      if (r.field === 'kit' && kitAt >= 0) {
+        state.step = kitAt;
+        errors.kit = r.error ? r.error[0].toUpperCase() + r.error.slice(1) : 'Choose one pack';
+        renderStep();
+      } else if (r.field === 'name' || r.field === 'dob') {
         state.step = 0;
         if (r.field === 'name') errors.firstname = r.error; else errors.dob = r.error;
         renderStep();
@@ -657,6 +799,12 @@
     state.options = m.options || state.options;
     if (m.liveModel !== undefined) state.liveModel = !!m.liveModel;
     Object.assign(state.rules, m.rules || {});
+    state.kits = null;
+    if (m.kits && m.kits.packs) {
+      const packs = list(m.kits.packs).map((p) => ({ ...p, suits: list(p.suits), items: list(p.items) })).filter((p) => p.items.length);
+      if (packs.length) state.kits = { packs, claimed: (m.kits.claimed && typeof m.kits.claimed === 'object') ? m.kits.claimed : {} };
+    }
+    STEPS = state.kits ? [...BASE_STEPS.slice(0, -1), KIT_STEP, BASE_STEPS[BASE_STEPS.length - 1]] : BASE_STEPS;
     const playable = state.slots.filter((s) => !s.empty);
     state.selected = m.selected ?? (playable.length ? playable.sort((a, b) => (b.lastPlayed || 0) - (a.lastPlayed || 0))[0].slot : null);
     $('app').hidden = false;
@@ -670,7 +818,7 @@
   function onMessage(m) {
     if (!m || typeof m !== 'object') return;
     if (m.action === 'open') open(m);
-    else if (m.action === 'close') { $('app').hidden = true; document.querySelector('.orp-modal-backdrop')?.remove(); }
+    else if (m.action === 'close') { $('app').hidden = true; hideTip(); document.querySelector('.orp-modal-backdrop')?.remove(); }
     else if (m.action === 'slots') { state.slots = list(m.slots); if (state.view === 'select') renderSlots(); }
     else if (m.action === 'error') { if (state.view === 'create') $('create-error').textContent = m.message || ''; else showSelectError(m.message); }
   }

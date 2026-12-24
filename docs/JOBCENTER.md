@@ -12,9 +12,10 @@ The job centre, and hiring by bosses. Jobs themselves (names, grades, salaries) 
 | `/quitjob` | anywhere | back to unemployed |
 | `/acceptjob`, `/declinejob` | anywhere | answer a boss's job offer |
 
-Walking into the job centre shows the commands. Outside it, `/takejob` tells you how far away it is.
+Press E at the job centre for a menu of the public jobs. Outside it, `/takejob` tells you how far away it is.
 Someone in a hired job (police, EMS) must `/quitjob` before taking a public job, so nobody loses a
-whitelisted job by accident.
+whitelisted job by accident; the menu says so on each job, and during the cooldown it shows the minutes left.
+Every result (hired, quit, an offer, fired, promoted) shows as a notification, also to the other player.
 
 ## For bosses
 A boss is a grade with `boss = true` in orp-core (police chief, chief of medicine, mechanic and taxi
@@ -54,6 +55,9 @@ returns `true, ...` or `false, reason`): `TakeJob(player, job)`, `QuitJob(player
   lists offline employees. Stale entries (fired elsewhere, deleted characters) drop out when the list is
   read. Staff hired before this resource ran appear once they are online.
 - `orp:characterDeleted` removes the cooldown and any open offer.
+- Open offers live in memory; an `ensure` of this resource keeps them (resource value `offers` while it is down).
+
+Tests: `luajit resources/[orp]/orp-jobcenter/tests/stub_run.lua resources/[orp]/orp-jobcenter`.
 
 ## Database
 `sql/orp-jobcenter.sql`: `orp_jobcenter_cooldowns`. With SQL the employee list is a query on

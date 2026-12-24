@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Outpost Grand Casino</title>
+<link rel="stylesheet" href="orp.css">
+<script src="orp-rig.js" defer></script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="backdrop" id="root" hidden>
+  <main class="orp-panel casino-shell" role="dialog" aria-label="Outpost Grand Casino">
+    <header class="orp-head casino-head">
+      <div class="head-left">
+        <span class="casino-brand" id="casinoTitle">OUTPOST GRAND CASINO</span>
+        <span class="jackpot-pill" id="jackpotPill" title="Shared Progressive Server Jackpot">
+          <span class="jp-label">JACKPOT</span>
+          <span class="jp-val" id="jackpotVal">10,000</span>
+        </span>
+      </div>
+      <div class="head-right">
+        <div class="bal-strip">
+          <span class="bal-item chips">
+            <span class="bal-k">CHIPS</span>
+            <span class="bal-v" id="balChips">0</span>
+          </span>
+          <span class="bal-item">
+            <span class="bal-k">CASH</span>
+            <span class="bal-v" id="balCash">$0</span>
+          </span>
+          <span class="bal-item">
+            <span class="bal-k">BANK</span>
+            <span class="bal-v" id="balBank">$0</span>
+          </span>
+        </div>
+        <button class="orp-btn orp-btn-primary btn-sm" id="cashierBtn" type="button">Cashier</button>
+        <button class="orp-btn orp-btn-ghost btn-sm" id="muteBtn" type="button" aria-pressed="false" title="Toggle sound">SFX: ON</button>
+        <button class="orp-btn orp-btn-ghost btn-sm" id="closeBtn" type="button" title="Close (ESC)">ESC</button>
+      </div>
+    </header>
+
+    <div class="casino-body">
+      <aside class="nav-rail">
+        <div class="orp-section nav-title">Casino Floor</div>
+        <nav class="orp-menu" id="navMenu" role="tablist">
+          <button class="orp-menu-item" type="button" data-tab="lobby" aria-pressed="true">
+            <span>Lobby &amp; Feed</span><span class="n">FLOOR</span>
+          </button>
+          <button class="orp-menu-item" type="button" data-tab="blackjack" aria-pressed="false">
+            <span>Blackjack</span><span class="n">3:2</span>
+          </button>
+          <button class="orp-menu-item" type="button" data-tab="roulette" aria-pressed="false">
+            <span>Roulette</span><span class="n">0-36</span>
+          </button>
+          <button class="orp-menu-item" type="button" data-tab="slots" aria-pressed="false">
+            <span>Outpost Slots</span><span class="n">JP</span>
+          </button>
+          <button class="orp-menu-item" type="button" data-tab="poker" aria-pressed="false">
+            <span>5-Card Poker</span><span class="n">J+</span>
+          </button>
+          <button class="orp-menu-item" type="button" data-tab="craps" aria-pressed="false">
+            <span>Craps</span><span class="n">2D6</span>
+          </button>
+          <button class="orp-menu-item" type="button" data-tab="vault" aria-pressed="false">
+            <span>The Vault</span><span class="n">8.5x</span>
+          </button>
+        </nav>
+
+        <div class="rail-wins">
+          <div class="orp-section nav-title">Recent Big Wins</div>
+          <div class="wins-list orp-scroll" id="railWins"></div>
+        </div>
+      </aside>
+
+      <section class="stage-wrap">
+        <div class="toast-bar" id="toastBar" hidden></div>
+        <div class="stage orp-scroll" id="stage"></div>
+      </section>
+    </div>
+  </main>
+
+  <div class="orp-modal-backdrop" id="cashierModal" hidden>
+    <div class="orp-panel orp-modal cashier-modal" role="dialog" aria-label="Casino Cashier">
+      <div class="modal-head">
+        <span class="orp-section">Casino Cashier</span>
+        <button class="orp-btn orp-btn-ghost btn-sm" id="cashierCloseBtn" type="button">Close</button>
+      </div>
+      <div class="orp-segmented" id="cashierModeTabs">
+        <button type="button" data-mode="buy" aria-pressed="true">Buy Chips</button>
+        <button type="button" data-mode="cashout" aria-pressed="false">Cash Out</button>
+      </div>
+      <div class="cashier-row">
+        <label class="orp-label">Account</label>
+        <div class="orp-segmented" id="cashierAccountTabs">
+          <button type="button" data-acct="cash" aria-pressed="true">Cash</button>
+          <button type="button" data-acct="bank" aria-pressed="false">Bank</button>
+        </div>
+      </div>
+      <div class="cashier-row">
+        <label class="orp-label" for="cashierAmount">Chip Amount</label>
+        <input class="orp-input" id="cashierAmount" type="number" min="1" step="1" value="500" placeholder="Enter chips">
+        <div class="orp-chips" id="cashierPresets">
+          <button class="orp-chip" type="button" data-amt="100">100</button>
+          <button class="orp-chip" type="button" data-amt="500">500</button>
+          <button class="orp-chip" type="button" data-amt="1000">1,000</button>
+          <button class="orp-chip" type="button" data-amt="5000">5,000</button>
+          <button class="orp-chip" type="button" data-amt="max">MAX</button>
+        </div>
+      </div>
+      <div class="cashier-summary" id="cashierSummary"></div>
+      <div class="orp-error" id="cashierError"></div>
+      <button class="orp-btn orp-btn-solid orp-btn-block" id="cashierSubmitBtn" type="button">Confirm Transaction</button>
+    </div>
+  </div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

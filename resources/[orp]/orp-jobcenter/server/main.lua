@@ -4,6 +4,12 @@ local offers = {}
 
 local function reply(s, t) if type(s) == 'number' and s > 0 then SendChatMessage(s, t) end end
 
+local function notify(s, t, kind)
+    if type(s) ~= 'number' or s <= 0 then return end
+    local n = rawget(_G, 'Notify')
+    if n then n(s, t, { type = kind or 'info' }) else SendChatMessage(s, t) end
+end
+
 local function charId(player)
     if type(player) == 'string' then return (player:match('^%d+$') or player:match('^%d+#%d+$')) and player or nil end
     if type(player) ~= 'number' or player <= 0 then return nil end
@@ -218,7 +224,7 @@ local function centreHint(source)
             if not bestD or d < bestD then best, bestD = loc, d end
         end
     end
-    reply(source, best and ('Go to the %s, about %d m away.'):format(best.label, math.floor(bestD)) or 'There is no job centre on this map.')
+    notify(source, best and ('Go to the %s, about %d m away.'):format(best.label, math.floor(bestD)) or 'There is no job centre on this map.', 'error')
 end
 
 local function targetArg(arg)
@@ -246,63 +252,63 @@ end
 RegisterCommand('jobs', listJobs, { help = 'Lists the jobs you can take at the job centre' })
 
 RegisterCommand('takejob', function(source, args)
-    if not args[1] then return reply(source, 'Usage: /takejob <job> (see /jobs)') end
+    if not args[1] then return notify(source, 'Usage: /takejob <job> (see /jobs)', 'error') end
     if not inCentre(source) then return centreHint(source) end
     local ok, err = takeJob(source, args[1]:lower())
-    if not ok then return reply(source, 'Not hired: ' .. tostring(err)) end
+    if not ok then return notify(source, 'Not hired: ' .. tostring(err), 'error') end
     local j = core:GetJob(source)
-    reply(source, ('You now work as %s, %s. /job shows your salary.'):format(j.label, j.gradeLabel))
+    notify(source, ('You now work as %s, %s. /job shows your salary.'):format(j.label, j.gradeLabel), 'success')
 end, { help = 'Takes a job (at the job centre)', params = { { name = 'job', help = 'see /jobs' } } })
 
 RegisterCommand('quitjob', function(source)
     local old = core:GetJob(source)
     local ok, err = quitJob(source)
-    reply(source, ok and ('You quit your job as %s.'):format(old.label) or ('Not quit: ' .. tostring(err)))
+    notify(source, ok and ('You quit your job as %s.'):format(old.label) or ('Not quit: ' .. tostring(err)), ok and 'success' or 'error')
 end, { help = 'Quits your job' })
 
 RegisterCommand('hire', function(source, args)
     local target = targetArg(args[1])
-    if not target or type(target) ~= 'number' then return reply(source, 'Usage: /hire <player id> [grade] (the player must be online)') end
+    if not target or type(target) ~= 'number' then return notify(source, 'Usage: /hire <player id> [grade] (the player must be online)', 'error') end
     local ok, res = offerJob(source, target, args[2])
-    if not ok then return reply(source, 'Not offered: ' .. tostring(res)) end
+    if not ok then return notify(source, 'Not offered: ' .. tostring(res), 'error') end
     local b = GetPlayer(source)
-    reply(source, ('Offer sent: %s, %s. It stays open %d s.'):format(res.label, res.gradeLabel, Config.OfferSeconds))
-    reply(target, ('[ffd200]%s offers you a job as %s, %s.[-] /acceptjob or /declinejob'):format(
+    notify(source, ('Offer sent: %s, %s. It stays open %d s.'):format(res.label, res.gradeLabel, Config.OfferSeconds), 'success')
+    notify(target, ('%s offers you a job as %s, %s. /acceptjob or /declinejob'):format(
         nameOf(charId(source)) or (b and b.name) or 'A boss', res.label, res.gradeLabel))
 end, { help = 'Offers a player a job in your company (bosses)', params = { { name = 'id' }, { name = 'grade', help = 'optional, default 0' } } })
 
 RegisterCommand('acceptjob', function(source)
     local ok, res = acceptOffer(source)
-    if not ok then return reply(source, 'Not hired: ' .. tostring(res)) end
+    if not ok then return notify(source, 'Not hired: ' .. tostring(res), 'error') end
     local j = core:GetJob(source)
-    reply(source, ('You now work as %s, %s.'):format(j.label, j.gradeLabel))
-    reply(sourceOf(res.from), ('%s accepted your job offer.'):format(nameOf(charId(source))))
+    notify(source, ('You now work as %s, %s.'):format(j.label, j.gradeLabel), 'success')
+    notify(sourceOf(res.from), ('%s accepted your job offer.'):format(nameOf(charId(source))), 'success')
 end, { help = 'Accepts a job offer from a boss' })
 
 RegisterCommand('declinejob', function(source)
     local ok, res = declineOffer(source)
-    if not ok then return reply(source, tostring(res)) end
-    reply(source, 'Offer declined.')
-    reply(sourceOf(res.from), ('%s declined your job offer.'):format(nameOf(charId(source))))
+    if not ok then return notify(source, 'Not declined: ' .. tostring(res), 'error') end
+    notify(source, 'Offer declined.')
+    notify(sourceOf(res.from), ('%s declined your job offer.'):format(nameOf(charId(source))))
 end, { help = 'Declines a job offer' })
 
 RegisterCommand('fire', function(source, args)
     local target = targetArg(args[1])
-    if not target then return reply(source, 'Usage: /fire <player id or SteamID64> (see /employees)') end
+    if not target then return notify(source, 'Usage: /fire <player id or SteamID64> (see /employees)', 'error') end
     local ok, res = fire(source, target)
-    if not ok then return reply(source, 'Not fired: ' .. tostring(res)) end
-    reply(source, ('%s no longer works for you.'):format(nameOf(res)))
-    reply(sourceOf(res), 'You have been fired.')
+    if not ok then return notify(source, 'Not fired: ' .. tostring(res), 'error') end
+    notify(source, ('%s no longer works for you.'):format(nameOf(res)), 'success')
+    notify(sourceOf(res), 'You have been fired.', 'error')
 end, { help = 'Fires an employee below your grade (bosses)', params = { { name = 'id' } } })
 
 local function gradeCommand(step)
     return function(source, args)
         local target = targetArg(args[1])
-        if not target then return reply(source, ('Usage: /%s <player id or SteamID64>'):format(step > 0 and 'promote' or 'demote')) end
+        if not target then return notify(source, ('Usage: /%s <player id or SteamID64>'):format(step > 0 and 'promote' or 'demote'), 'error') end
         local ok, res = changeGrade(source, target, step)
-        if not ok then return reply(source, 'Not changed: ' .. tostring(res)) end
-        reply(source, ('%s is now %s.'):format(nameOf(res.id), res.gradeLabel))
-        reply(sourceOf(res.id), ('You have been %s to %s.'):format(step > 0 and 'promoted' or 'demoted', res.gradeLabel))
+        if not ok then return notify(source, 'Not changed: ' .. tostring(res), 'error') end
+        notify(source, ('%s is now %s.'):format(nameOf(res.id), res.gradeLabel), 'success')
+        notify(sourceOf(res.id), ('You have been %s to %s.'):format(step > 0 and 'promoted' or 'demoted', res.gradeLabel), step > 0 and 'success' or 'info')
     end
 end
 RegisterCommand('promote', gradeCommand(1), { help = 'Promotes an employee one grade (bosses)', params = { { name = 'id' } } })
@@ -310,7 +316,7 @@ RegisterCommand('demote', gradeCommand(-1), { help = 'Demotes an employee one gr
 
 RegisterCommand('employees', function(source)
     local b = bossOf(source)
-    if not b then return reply(source, 'Only a boss can see the employee list.') end
+    if not b then return notify(source, 'Only a boss can see the employee list.', 'error') end
     local list = employees(b.job)
     reply(source, ('[ffd200]%s[-]: %d employees'):format(b.label, #list))
     for _, e in ipairs(list) do
@@ -324,12 +330,58 @@ AddEventHandler('zoneEnter', function(player, zone)
     reply(player.source, ('[ffd200]%s[-]: /jobs, /takejob <job>, /quitjob'):format(loc.label))
 end)
 
+local function centreMenu(source, loc)
+    local mine = core:GetJob(source)
+    local cid = charId(source)
+    local wait = cid and cooldownLeft(cid) or 0
+    -- a job a boss hired you for is quit first; the job centre does not swap it for a public one
+    local hired = mine and mine.name ~= Config.QuitJob.job and not publicJob(mine.name)
+    local items = {}
+    for _, p in ipairs(Config.PublicJobs) do
+        local def, g = jobs()[p.job], gradeOf(p.job, p.grade)
+        if def and g then
+            local current = mine and mine.name == p.job
+            local blocked = not current and (hired or wait > 0)
+            items[#items + 1] = { label = def.label, icon = current and '*' or nil, right = ('$%d'):format(g.salary or 0),
+                description = current and 'Your job now' or (hired and ('Quit your job as %s first'):format(mine.label))
+                    or (wait > 0 and ('You can take a new job in %d min'):format(math.ceil(wait / 60))) or (p.description or ''),
+                disabled = (current or blocked) or nil,
+                command = 'takejob ' .. p.job, confirm = not current and mine and mine.name ~= Config.QuitJob.job and ('Leave your job as %s?'):format(mine.label) or nil }
+        end
+    end
+    if mine and mine.name ~= Config.QuitJob.job then
+        items[#items + 1] = { label = 'Quit my job', icon = 'x', description = mine.label .. ', ' .. (mine.gradeLabel or ''),
+            command = 'quitjob', confirm = ('Quit your job as %s?'):format(mine.label) }
+    end
+    local ok, r = pcall(function()
+        return exports['orp-target']:OpenMenu(source, { title = loc.label or 'Job centre',
+            subtitle = wait > 0 and ('You can take a new job in %d min'):format(math.ceil(wait / 60)) or 'Salary per paycheck; other jobs hire through their boss',
+            items = items })
+    end)
+    return ok and r == true
+end
+
 AddEventHandler('interactionPressed', function(player, id)
-    if type(id) == 'string' and locations[id:match('^jc_(.+)$') or ''] then listJobs(player.source) end
+    local loc = type(id) == 'string' and locations[id:match('^jc_(.+)$') or '']
+    if not loc then return end
+    if not centreMenu(player.source, loc) then listJobs(player.source) end
 end)
 
-AddEventHandler('onResourceStart', function(name)
+-- Open job offers only live in memory: put on disk when this resource stops and taken back after an ensure.
+AddEventHandler('onResourceStop', function(name)
     if name ~= GetCurrentResourceName() then return end
+    SetResourceKvp('offers', offers)
+end)
+
+AddEventHandler('onResourceStart', function(name, restarted)
+    if name ~= GetCurrentResourceName() then return end
+    local kept = GetResourceKvp('offers')
+    DeleteResourceKvp('offers')
+    if restarted and type(kept) == 'table' then
+        for id, o in pairs(kept) do
+            if type(o) == 'table' and tonumber(o.expires) and o.expires > os.time() then offers[id] = o end
+        end
+    end
     local add = rawget(_G, 'AddInteraction')
     for _, loc in ipairs(Config.Locations) do
         AddZone(loc.id, loc.shape)

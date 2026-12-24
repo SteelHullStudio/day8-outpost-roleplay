@@ -50,12 +50,12 @@ Every resource that keeps data ships its own schema: `sql/<resource>.sql`.
 - One style in every resource: the same helpers (`notify`, `steamId`, `sourceOf`), the same command
   messages, and the same `config.lua` layout.
 - Events from players: a `RegisterNetEvent` handler gets only what the client sent; the sender is the
-  global `source`, as in FiveM. Start the handler with `local source = source` and never take the
+  global `source`. Start the handler with `local source = source` and never take the
   player from the arguments, or a modified client can act as any other player:
   `RegisterNetEvent('orp-phone:sms', function(targetId, text) local source = source ... end)`.
 
 ## Efficient by rule
-Day8 offers the same result at several levels, like FiveM, for creative freedom: per-frame
+Day8 offers the same result at several levels, for creative freedom: per-frame
 client loops (`Wait(0)`, `DrawMarker`, `IsControlJustPressed`), event-driven ones (`RegisterKeyMapping`,
 client zones), and declarative natives from the server (`AddInteraction`, `AddMarker`, `AddBlip`,
 `Notify`). Server owners and modders may use any of them. **ORP and the base resources use only the efficient level:**

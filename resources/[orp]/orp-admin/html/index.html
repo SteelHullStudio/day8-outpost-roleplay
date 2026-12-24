@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Outpost Roleplay — Admin &amp; Creative</title>
+<link rel="stylesheet" href="orp.css">
+<script src="orp-rig.js" defer></script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="backdrop" id="root" hidden>
+  <main class="orp-panel shell" role="dialog" aria-label="Admin and Creative Menu">
+    <header class="orp-head top-head">
+      <div class="head-left">
+        <span class="brand-title">Outpost Roleplay &mdash; Admin</span>
+        <span class="catalog-pill" id="catalogPill" hidden></span>
+      </div>
+      <div class="orp-segmented top-tabs" id="topTabs" role="tablist">
+        <button type="button" data-tab="creative" aria-pressed="true" id="tabBtnCreative">Creative Menu</button>
+        <button type="button" data-tab="players" aria-pressed="false" id="tabBtnPlayers">Players <span class="badge" id="playersBadge">0</span></button>
+        <button type="button" data-tab="reports" aria-pressed="false" id="tabBtnReports">Reports <span class="badge" id="reportsBadge">0</span></button>
+        <button type="button" data-tab="tools" aria-pressed="false" id="tabBtnTools">Quick Tools</button>
+      </div>
+      <div class="head-actions">
+        <button class="orp-btn orp-btn-ghost btn-sm" id="refreshBtn" type="button">Refresh</button>
+        <button class="orp-btn orp-btn-ghost btn-sm" id="closeBtn" type="button">Close [ESC]</button>
+      </div>
+    </header>
+
+    <section class="tab-view creative-view" id="viewCreative">
+      <aside class="cat-sidebar orp-scroll" id="catSidebar"></aside>
+
+      <div class="creative-main">
+        <div class="filter-bar">
+          <div class="search-wrap">
+            <input type="text" class="orp-input" id="itemSearch" placeholder="Search items or blocks by name or ID..." autocomplete="off">
+            <button type="button" class="search-clear" id="searchClear" title="Clear search" hidden>&times;</button>
+          </div>
+          <div class="orp-segmented type-filter" id="typeFilter">
+            <button type="button" data-type="all" aria-pressed="true">All</button>
+            <button type="button" data-type="items" aria-pressed="false">Items</button>
+            <button type="button" data-type="blocks" aria-pressed="false">Blocks</button>
+          </div>
+          <button type="button" class="orp-chip dev-toggle" id="devToggle" aria-pressed="false">Dev Blocks</button>
+        </div>
+
+        <div class="spawn-bar">
+          <div class="spawn-group target-group">
+            <span class="bar-label">Target</span>
+            <select class="orp-select compact-select" id="targetSelect"></select>
+          </div>
+
+          <div class="spawn-group amount-group">
+            <span class="bar-label">Amount</span>
+            <div class="quick-amounts" id="quickAmounts">
+              <button type="button" class="orp-chip" data-amt="1" aria-pressed="true">1</button>
+              <button type="button" class="orp-chip" data-amt="10" aria-pressed="false">10</button>
+              <button type="button" class="orp-chip" data-amt="50" aria-pressed="false">50</button>
+              <button type="button" class="orp-chip" data-amt="stack" aria-pressed="false">Stack</button>
+            </div>
+            <input type="number" class="orp-input amount-input" id="amountInput" min="1" max="10000" value="1">
+          </div>
+
+          <div class="spawn-group quality-group">
+            <span class="bar-label">Quality</span>
+            <div class="quality-pills" id="qualityPills">
+              <button type="button" class="q-btn" data-q="1" aria-pressed="true">1</button>
+              <button type="button" class="q-btn" data-q="2" aria-pressed="false">2</button>
+              <button type="button" class="q-btn" data-q="3" aria-pressed="false">3</button>
+              <button type="button" class="q-btn" data-q="4" aria-pressed="false">4</button>
+              <button type="button" class="q-btn" data-q="5" aria-pressed="false">5</button>
+              <button type="button" class="q-btn" data-q="6" aria-pressed="false">6</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid-wrap orp-scroll" id="gridWrap">
+          <div class="item-grid" id="itemGrid"></div>
+          <div class="empty-state" id="gridEmpty" hidden>No items match your current filter.</div>
+        </div>
+
+        <footer class="pager-bar">
+          <div class="pager-info" id="pagerInfo">0 items</div>
+          <div class="pager-hint">Click: spawn &middot; Shift+Click: full stack &middot; Star: favorite</div>
+          <div class="pager-controls">
+            <button type="button" class="orp-btn btn-sm" id="prevPageBtn">Prev</button>
+            <span class="page-label" id="pageLabel">Page 1 / 1</span>
+            <button type="button" class="orp-btn btn-sm" id="nextPageBtn">Next</button>
+          </div>
+        </footer>
+      </div>
+    </section>
+
+    <section class="tab-view staff-view orp-scroll" id="viewPlayers" hidden>
+      <div class="staff-toolbar">
+        <input type="text" class="orp-input staff-search" id="playerSearch" placeholder="Filter online players by name, ID, or job..." autocomplete="off">
+        <span class="orp-hint" id="playerCountLabel">0 online</span>
+      </div>
+      <div class="list-stack" id="playersList"></div>
+    </section>
+
+    <section class="tab-view staff-view orp-scroll" id="viewReports" hidden>
+      <div class="staff-toolbar">
+        <span class="orp-section">Open Player Reports</span>
+        <span class="orp-hint" id="reportCountLabel">0 open</span>
+      </div>
+      <div class="list-stack" id="reportsList"></div>
+    </section>
+
+    <section class="tab-view staff-view orp-scroll" id="viewTools" hidden>
+      <div class="tools-grid">
+        <div class="tool-card">
+          <div class="orp-section">Server Announcement</div>
+          <p class="orp-hint">Broadcasts a highlighted message to all connected players and logs it.</p>
+          <div class="tool-row">
+            <input type="text" class="orp-input" id="announceInput" maxlength="300" placeholder="Enter announcement text...">
+            <button type="button" class="orp-btn orp-btn-solid" id="announceBtn">Send</button>
+          </div>
+        </div>
+
+        <div class="tool-card">
+          <div class="orp-section">Self Safe / God Mode</div>
+          <p class="orp-hint">Prevents incoming damage and hostile targeting while performing staff duties.</p>
+          <div class="tool-row between">
+            <span class="status-pill" id="safeStatus">Disabled</span>
+            <button type="button" class="orp-btn orp-btn-primary" id="safeToggleBtn">Enable Safe Mode</button>
+          </div>
+        </div>
+
+        <div class="tool-card tool-card-wide">
+          <div class="tool-row between">
+            <div>
+              <div class="orp-section">Weather Control</div>
+              <p class="orp-hint" id="weatherHint">Requires d8-weather resource.</p>
+            </div>
+            <button type="button" class="orp-btn btn-sm" id="weatherResetBtn">Reset / Auto</button>
+          </div>
+          <div class="weather-grid" id="weatherGrid"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="tooltip" id="itemTooltip" hidden></div>
+
+  <div class="orp-modal-backdrop" id="modalBackdrop" hidden>
+    <div class="orp-panel orp-modal modal-box" role="dialog" aria-modal="true">
+      <div class="modal-head">
+        <h3 class="orp-title modal-title" id="modalTitle">Action</h3>
+        <button type="button" class="orp-btn orp-btn-ghost btn-sm" id="modalCloseBtn">&times;</button>
+      </div>
+      <div class="modal-body" id="modalBody"></div>
+      <div class="modal-foot">
+        <button type="button" class="orp-btn orp-btn-ghost" id="modalCancelBtn">Cancel</button>
+        <button type="button" class="orp-btn orp-btn-solid" id="modalConfirmBtn">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+</div>
+<script src="orp-icons.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

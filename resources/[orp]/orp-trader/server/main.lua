@@ -148,10 +148,12 @@ local function discountFor(id, s, item)
     return math.min(total, Config.MaxDiscount), parts
 end
 
+local function piecePrice(entry, n, d)
+    return math.max(1, math.floor(entry.price * priceFactor(n, entry.max) * (100 - d) / 100 + 0.5))
+end
+
 local function unitPrice(s, entry, n, id)
-    local base = entry.price * priceFactor(n, entry.max)
-    local d = id and discountFor(id, s, entry.item) or 0
-    return math.max(1, math.floor(base * (100 - d) / 100 + 0.5))
+    return piecePrice(entry, n, id and discountFor(id, s, entry.item) or 0)
 end
 
 local function quoteBuy(player, shopId, what, count)
@@ -168,8 +170,11 @@ local function quoteBuy(player, shopId, what, count)
     if need and not core:HasLicense(id, need) then return false, ('you need a %s licence (police)'):format(need) end
     local have = stock(shopId)[entry.item] or 0
     if have < n then return false, ('only %d in stock'):format(have) end
-    local unit = unitPrice(s, entry, have, id)
-    return true, { item = entry.item, count = n, unit = unit, total = unit * n, entry = entry }
+    -- piece by piece, as the shelf empties: one price for the whole lot would let a big buyer resell at a profit
+    local d = discountFor(id, s, entry.item)
+    local total = 0
+    for i = 0, n - 1 do total = total + piecePrice(entry, have - i, d) end
+    return true, { item = entry.item, count = n, unit = piecePrice(entry, have, d), total = total, entry = entry }
 end
 
 local function buy(player, shopId, what, count, account)
@@ -180,9 +185,7 @@ local function buy(player, shopId, what, count, account)
     local src = sourceOf(id)
     if not src then return false, 'the buyer must be online' end
     local acc = blackOnly(s) and 'black' or account
-    if acc ~= 'black' then
-        if acc ~= 'cash' and acc ~= 'bank' then acc = core:GetMoney(id, 'cash') >= q.total and 'cash' or 'bank' end
-    end
+    if not blackOnly(s) and acc ~= 'cash' and acc ~= 'bank' then acc = core:GetMoney(id, 'cash') >= q.total and 'cash' or 'bank' end
     local paid, err = core:RemoveMoney(id, acc, q.total, ('%s at %s'):format(q.item, shopId))
     if not paid then return false, ('not enough %s money (%s)'):format(acc, tostring(err)) end
     if not changeStock(shopId, q.item, -q.count, q.entry.max) then
@@ -216,35 +219,56 @@ local function quoteSell(player, shopId, item, count)
     local n = tonumber(count)
     if not n or n < 1 or n ~= math.floor(n) then return false, 'a whole number' end
     n = math.min(n, Config.MaxPerSale)
-    local unit
+    local unit, total
     if b.fixed then
         unit = b.price
         local st = GetPlayerData(id, 'buyerSales')
         local room = Config.BuyerDailyCap - ((st and st.day == today()) and st.total or 0)
         if room < unit then return false, 'you sold the most for today' end
         n = math.min(n, math.floor(room / unit))
+        total = unit * n
     else
         local have = stock(shopId)[item] or b.max
-        local space = b.max * Config.MaxStockFactor - have
+        local space = math.floor(b.max * Config.MaxStockFactor - have)
         if space < 1 then return false, 'the shop has enough of that' end
         n = math.min(n, space)
-        unit = math.floor(b.price * priceFactor(have, b.max) * Config.SellPercent / 100)
+        local function pays(k) return math.floor(b.price * priceFactor(k, b.max) * Config.SellPercent / 100) end
+        unit = pays(have)
         if unit < 1 then return false, 'worth nothing here' end
+        -- piece by piece as the shelf fills, and only the pieces still worth something
+        local sold = 0
+        total = 0
+        while sold < n and pays(have + sold) >= 1 do total, sold = total + pays(have + sold), sold + 1 end
+        n = sold
     end
-    return true, { item = item, count = n, unit = unit, total = unit * n, fixed = b.fixed == true }
+    return true, { item = item, count = n, unit = unit, total = total, fixed = b.fixed == true }
 end
 
 local function payoutSell(player, shopId, q)
     local id, s = charId(player), shops[shopId]
+    if not id or not s then return false, 'unknown player or shop' end
     if q.fixed then
-        core:AddMoney(id, 'bank', q.total, ('sold %s x%d'):format(q.item, q.count))
+        local allowed = false
         UpdatePlayerData(id, 'buyerSales', function(st)
             if not st or st.day ~= today() then st = { day = today(), total = 0 } end
-            st.total = st.total + q.total
+            if st.total + q.total <= Config.BuyerDailyCap then
+                st.total = st.total + q.total
+                allowed = true
+            end
             return st
         end)
+        if not allowed then return false, 'you sold the most for today' end
+        local paid, err = core:AddMoney(id, 'bank', q.total, ('sold %s x%d'):format(q.item, q.count))
+        if not paid then
+            UpdatePlayerData(id, 'buyerSales', function(st)
+                if st and st.day == today() then st.total = math.max(0, st.total - q.total) end
+                return st
+            end)
+            return false, err
+        end
     else
-        core:AddMoney(id, 'cash', q.total, ('sold %s x%d'):format(q.item, q.count))
+        local paid, err = core:AddMoney(id, 'cash', q.total, ('sold %s x%d'):format(q.item, q.count))
+        if not paid then return false, err end
         local b = s.buysIndex[q.item]
         changeStock(shopId, q.item, q.count, b.max)
     end
@@ -266,25 +290,27 @@ local function canRob(player, shopId)
     return true
 end
 
-local function startRobbery(source, shopId)
-    local ok, err = canRob(source, shopId)
-    if not ok then return false, err end
-    local s, id = shops[shopId], charId(source)
-    robberies[shopId] = { robber = id, source = source, started = os.time() }
-    SetResourceKvp('robbed:' .. shopId, os.time())
-    dispatch:AddCall('police', nil, ('Silent alarm: robbery at %s'):format(s.label), s.pos, 'ALARM')
-    log(('%s started robbing %s'):format(nameOf(id), shopId))
+-- A running robbery is also kept on disk, so an ensure of this resource does not swallow the take.
+local function account(src) return tostring(GetPlayerSteamId(src) or GetPlayerName(src)) end
+local function endRobbery(shopId)
+    robberies[shopId] = nil
+    DeleteResourceKvp('robbery:' .. shopId)
+end
+
+local function runRobbery(shopId, first)
+    local r = robberies[shopId]
+    local source, id = r.source, r.robber
     local ticks = math.ceil(Config.Robbery.Seconds / 5)
     local function tick(i)
-        if not robberies[shopId] then return end
+        if robberies[shopId] ~= r then return end
         if not GetPlayer(source) or not IsPlayerInZone(source, 'shop_' .. shopId) then
-            robberies[shopId] = nil
+            endRobbery(shopId)
             notify(source, 'You left: the robbery failed.', 'error')
             log(('robbery at %s failed (left)'):format(shopId))
             return
         end
         if i >= ticks then
-            robberies[shopId] = nil
+            endRobbery(shopId)
             local take = math.random(Config.Robbery.Take[1], Config.Robbery.Take[2])
             core:AddMoney(id, 'black', take, 'robbery ' .. shopId)
             notify(source, ('You got %s. Get out.'):format(cur(take, true)), 'success')
@@ -295,7 +321,19 @@ local function startRobbery(source, shopId)
         if i % 3 == 0 then notify(source, ('Emptying the till... %d s'):format((ticks - i) * 5)) end
         SetTimeout(5000, function() tick(i + 1) end)
     end
-    SetTimeout(5000, function() tick(1) end)
+    SetTimeout(5000, function() tick(first) end)
+end
+
+local function startRobbery(source, shopId)
+    local ok, err = canRob(source, shopId)
+    if not ok then return false, err end
+    local s, id = shops[shopId], charId(source)
+    robberies[shopId] = { robber = id, source = source, started = os.time() }
+    SetResourceKvp('robbery:' .. shopId, { robber = id, source = source, started = os.time(), account = account(source) })
+    SetResourceKvp('robbed:' .. shopId, os.time())
+    dispatch:AddCall('police', nil, ('Silent alarm: robbery at %s'):format(s.label), s.pos, 'ALARM')
+    log(('%s started robbing %s'):format(nameOf(id), shopId))
+    runRobbery(shopId, 1)
     return true
 end
 
@@ -306,7 +344,80 @@ local function here(source, kind)
     return nil
 end
 
+local function targetUp()
+    local ok, r = pcall(function() return exports['orp-target']:IsReady() end)
+    return ok and r == true
+end
+
+local function shopMenu(source, s)
+    if not targetUp() then return false end
+    local id = charId(source)
+    local black = blackOnly(s)
+    local items = {}
+    if s.kind ~= 'buyer' then
+        local st, deal = stock(s.id), dealOf(s)
+        items[#items + 1] = { header = true, label = 'Buy' }
+        for i, e in ipairs(s.entries) do
+            local n = st[e.item] or 0
+            local need = s.license and s.license[e.catalog]
+            local hasLic = not need or (id and core:HasLicense(id, need))
+            local notes = {}
+            notes[#notes + 1] = n > 0 and (n .. ' in stock') or 'sold out'
+            if e.item == deal then notes[#notes + 1] = 'deal of the day' end
+            if need then notes[#notes + 1] = need .. ' licence' .. (hasLic and '' or ' needed') end
+            local inputs = { { name = 'count', label = 'How many', type = 'number', min = 1, max = math.max(1, math.min(n, Config.MaxPerPurchase)), default = 1 } }
+            if not black then
+                inputs[2] = { name = 'pay', label = 'Pay with', type = 'select', options = {
+                    { value = 'auto', label = 'Cash, else bank' }, { value = 'cash', label = 'Cash' }, { value = 'bank', label = 'Bank' } } }
+            end
+            items[#items + 1] = { item = e.item, label = e.item, right = cur(unitPrice(s, e, n, id), black),
+                description = table.concat(notes, ', '), disabled = (n < 1 or not hasLic) or nil,
+                command = black and ('buy %d {count}'):format(i) or ('buy %d {count} {pay}'):format(i), inputs = inputs }
+        end
+    end
+    local function open(extra)
+        for _, it in ipairs(extra or {}) do items[#items + 1] = it end
+        if s.robbable then
+            items[#items + 1] = { header = true, label = 'Other' }
+            items[#items + 1] = { label = 'Rob the store', icon = '!', command = 'robstore',
+                description = 'The police get an alarm', confirm = 'Rob ' .. s.label .. '?' }
+        end
+        local _, parts = discountFor(id, s, nil)
+        local tier, spent = repTier(id, s.id)
+        local sub = #parts > 0 and table.concat(parts, ', ')
+            or (not tier and Config.Reputation[1] and ('Spend %s more for %s'):format(cur(Config.Reputation[1].spent - spent), Config.Reputation[1].label))
+            or nil
+        if s.kind == 'buyer' and s.job then sub = 'Buys from ' .. s.job .. 's' end
+        pcall(function() exports['orp-target']:OpenMenu(source, { title = s.label, subtitle = sub, items = items }) end)
+    end
+    if black or not next(s.buysIndex) then open() return true end
+    GetInventory(source, function(list)
+        local carried = {}
+        for _, it in ipairs(list or {}) do
+            if it.name and (it.count or 0) > 0 then carried[it.name] = (carried[it.name] or 0) + it.count end
+        end
+        local extra, names = {}, {}
+        for item in pairs(s.buysIndex) do if carried[item] then names[#names + 1] = item end end
+        table.sort(names)
+        if #names > 0 then extra[1] = { header = true, label = 'Sell' } end
+        for _, item in ipairs(names) do
+            local ok, q = quoteSell(id, s.id, item, 1)
+            local c = math.min(carried[item], Config.MaxPerSale)
+            extra[#extra + 1] = { item = item, label = item, right = ok and (cur(q.unit) .. ' each') or '-',
+                description = ok and ('You carry %d'):format(carried[item]) or tostring(q), disabled = not ok or nil,
+                command = ('sell %s {count}'):format(item),
+                inputs = { { name = 'count', label = 'How many', type = 'number', min = 1, max = c, default = c } } }
+        end
+        if #names == 0 and s.kind == 'buyer' then
+            extra[1] = { label = 'You carry nothing they buy', disabled = true }
+        end
+        open(extra)
+    end)
+    return true
+end
+
 local function showMenu(source, s)
+    if shopMenu(source, s) then return end
     local id = charId(source)
     if s.kind == 'buyer' then
         local items = {}
@@ -355,24 +466,48 @@ RegisterCommand('buy', function(source, args)
     notify(source, ('Bought %s x%d for %s (%s). It is at your feet.'):format(q.item, q.count, cur(q.total, q.account == 'black'), q.account), 'success')
 end, { help = 'Buys at the shop you stand in', params = { { name = 'number', help = 'or item name' }, { name = 'count' }, { name = 'pay', help = 'cash or bank' } } })
 
+local selling = {}
+
+AddEventHandler('playerDropped', function(player)
+    if player and player.source then selling[player.source] = nil end
+end)
+
 RegisterCommand('sell', function(source, args)
     local s = here(source)
     if not s then return say(source, 'Sell at a trader, a shop or a job buyer (/shops).') end
     local item = args[1]
     if not item then return say(source, 'Usage: /sell <item> <count|all>') end
+    if selling[source] then return notify(source, 'Sale already in progress.', 'error') end
+    -- the character that sells is paid, also when the game's answer comes after the player left
+    local id = charId(source)
+    selling[source] = true
+    local function finish() selling[source] = nil end
+    -- TakeItem and GetItemCount raise a Lua error for an item the game does not know: the sale must not stay locked
+    local function ask(native, ...)
+        local ok, err = pcall(native, ...)
+        if not ok then
+            finish()
+            notify(source, 'Not sold: ' .. tostring(err), 'error')
+        end
+    end
     local function sellCount(count)
-        local ok, q = quoteSell(source, s.id, item, count)
-        if not ok then return notify(source, 'Not sold: ' .. tostring(q), 'error') end
-        TakeItem(source, item, q.count, function(taken, why)
+        local ok, q = quoteSell(id, s.id, item, count)
+        if not ok then finish(); return notify(source, 'Not sold: ' .. tostring(q), 'error') end
+        ask(TakeItem, source, item, q.count, function(taken, why)
+            finish()
             if not taken then return notify(source, 'Not sold: ' .. tostring(why), 'error') end
-            payoutSell(source, s.id, q)
+            local paid, perr = payoutSell(id, s.id, q)
+            if not paid then
+                GiveItem(source, item, q.count)
+                return notify(source, 'Not sold: ' .. tostring(perr), 'error')
+            end
             notify(source, ('Sold %s x%d for %s (%s).'):format(item, q.count, cur(q.total), q.fixed and 'bank' or 'cash'), 'success')
         end)
     end
     if not args[2] or args[2] == 'all' then
-        if not s.buysIndex[item] then return notify(source, 'Not bought here (/prices).', 'error') end
-        GetItemCount(source, item, function(c)
-            if not c or c < 1 then return notify(source, 'You carry none.', 'error') end
+        if not s.buysIndex[item] then finish(); return notify(source, 'Not bought here (/prices).', 'error') end
+        ask(GetItemCount, source, item, function(c)
+            if not c or c < 1 then finish(); return notify(source, 'You carry none.', 'error') end
             sellCount(c)
         end)
     else
@@ -420,9 +555,20 @@ AddEventHandler('orp:characterDeleted', function(id)
     DeletePlayerData(id, 'buyerSales')
 end)
 
-AddEventHandler('onResourceStart', function(name)
+AddEventHandler('onResourceStart', function(name, restarted)
     if name ~= GetCurrentResourceName() then return end
     build()
+    -- after an ensure the robber goes on where he was; after a server start the robbery is over
+    for _, key in ipairs(GetResourceKvpKeys('robbery:') or {}) do
+        local shopId, r = key:sub(9), GetResourceKvp(key)
+        local src = type(r) == 'table' and tonumber(r.source) or nil
+        if restarted and shops[shopId] and src and GetPlayer(src) and account(src) == r.account and tostring(charId(src)) == tostring(r.robber) then
+            robberies[shopId] = { robber = r.robber, source = src, started = tonumber(r.started) or os.time() }
+            runRobbery(shopId, math.max(1, math.floor((os.time() - robberies[shopId].started) / 5)))
+        else
+            DeleteResourceKvp(key)
+        end
+    end
     local addI, addB, addM = native('AddInteraction'), native('AddBlip'), native('AddMarker')
     for _, s in ipairs(order) do
         AddZone('shop_' .. s.id, { type = 'sphere', center = s.pos, radius = s.radius })

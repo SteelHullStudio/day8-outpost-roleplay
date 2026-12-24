@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Electrical panel</title>
+<link rel="stylesheet" href="orp.css">
+<script src="orp-rig.js" defer></script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="backdrop" id="root" hidden>
+  <main class="orp-panel panel" role="dialog" aria-label="Electrical panel">
+    <header class="orp-head">
+      <span id="title">Electrical panel</span>
+      <span class="orp-head-side" id="live"></span>
+    </header>
+
+    <div class="bar">
+      <input class="orp-input name" id="name" maxlength="28" aria-label="Panel name">
+      <label class="check"><input type="checkbox" id="wires"> <span>Hide this panel's cables</span></label>
+      <button class="orp-btn orp-btn-ghost" id="close" type="button">Close</button>
+    </div>
+
+    <div class="cols">
+      <section class="col">
+        <div class="col-head">
+          <span class="orp-section">Circuits</span>
+          <span class="orp-hint" id="circuitCount"></span>
+        </div>
+        <div class="list orp-scroll" id="circuits"></div>
+        <form class="add" id="add">
+          <input class="orp-input" id="newName" maxlength="28" placeholder="New circuit, for example Living room">
+          <button class="orp-btn orp-btn-primary" type="submit">Add</button>
+        </form>
+      </section>
+
+      <section class="col">
+        <div class="col-head">
+          <span class="orp-section">Lamps and switches nearby</span>
+          <span class="orp-hint" id="nearCount"></span>
+        </div>
+        <div class="list orp-scroll" id="nearby"></div>
+        <p class="orp-hint foot">Point at a row to see which one it is in the room. A lamp on a circuit needs no cable; every switch of a circuit works it.</p>
+      </section>
+    </div>
+
+    <footer class="meter" id="meter" hidden></footer>
+  </main>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

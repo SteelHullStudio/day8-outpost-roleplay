@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Inventory preview</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }
+  iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; background: transparent; }
+  #inv { pointer-events: auto; }
+  #bar { position: fixed; top: 0.5rem; left: 0.5rem; z-index: 5; display: flex; gap: 0.3rem; font: 600 12px sans-serif; }
+  #bar button { padding: 0.25rem 0.6rem; background: #1a1a1c; color: #ddd; border: 1px solid #333; cursor: pointer; }
+</style>
+</head>
+<body>
+<!-- Layout check only (not sent to players): orp-minimap's preview (the ORP HUD, vitals and minimap) under the
+     orp-inventory page with the toolbelt bar, and the loot window on top. preview.html?view=loot opens the loot window. -->
+<iframe id="hud" src="../../orp-minimap/html/preview.html"></iframe>
+<iframe id="inv" src="index.html" allowtransparency="true"></iframe>
+<div id="bar">
+  <button data-v="belt">Toolbelt</button>
+  <button data-v="gun">Gun held</button>
+  <button data-v="loot">Loot window</button>
+  <button data-v="inv">Inventory</button>
+</div>
+<script>
+(() => {
+  const inv = document.getElementById('inv');
+  const COLORS = { food: '#d9a12b', drink: '#3aa7d9', gun: '#9aa0a6', ammo: '#d8c23a', tool: '#b5651d', med: '#d23b3b', res: '#8c7b62' };
+  const ITEMS = {
+    gunHandgunT1Pistol: ['gun', 'Pistol'], ammo9mmBulletBall: ['ammo', '9mm Ammo'], meleeToolAxeT1IronFireaxe: ['tool', 'Iron Fireaxe'],
+    foodCanChili: ['food', 'Can of Chili'], drinkJarBoiledWater: ['drink', 'Boiled Water'], medicalFirstAidBandage: ['med', 'First Aid Bandage'],
+    resourceWood: ['res', 'Wood'], resourceScrapIron: ['res', 'Scrap Iron'], meleeToolTorch: ['tool', 'Torch'], resourceCloth: ['res', 'Cloth'],
+    gunRifleT1HuntingRifle: ['gun', 'Hunting Rifle'], ammo762mmBulletBall: ['ammo', '7.62mm Ammo'],
+  };
+  const icon = n => {
+    const [k, label] = ITEMS[n] || ['res', n];
+    const t = label.split(' ').map(w => w[0]).join('').slice(0, 3);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect x="8" y="8" width="48" height="48" rx="10" fill="${COLORS[k]}"/><text x="32" y="40" font-family="sans-serif" font-size="18" font-weight="700" text-anchor="middle" fill="#111">${t}</text></svg>`;
+    return 'data:image/svg+xml;base64,' + btoa(svg);
+  };
+  const slot = (i, name, count, extra) => Object.assign({ slot: i, name, icon: name, label: (ITEMS[name] || [0, name])[1], count }, extra || {});
+  const empty = i => ({ slot: i, empty: true });
+
+  function fakeFetch(url, opts) {
+    let body = {};
+    try { body = JSON.parse(opts && opts.body || '{}'); } catch (e) {}
+    const name = String(url).split('/').pop();
+    let out = { ok: true };
+    if (name === '__day8_icons') { out = { icons: {} }; for (const n of body.icons || []) out.icons[n] = icon(n); }
+    else if (name === 'lootClose' || name === 'close') setTimeout(() => show('belt'), 0);
+    else console.log('[preview] NUI callback', name, body);
+    return Promise.resolve({ json: () => Promise.resolve(out) });
+  }
+  const send = m => inv.contentWindow.postMessage(m, '*');
+
+  const beltSlots = [
+    slot(1, 'gunHandgunT1Pistol', 1, { quality: 3, uses: 0.72 }), slot(2, 'meleeToolAxeT1IronFireaxe', 1, { quality: 2, uses: 0.31 }),
+    slot(3, 'ammo9mmBulletBall', 84), slot(4, 'foodCanChili', 3), slot(5, 'drinkJarBoiledWater', 2),
+    slot(6, 'medicalFirstAidBandage', 6), empty(7), slot(8, 'meleeToolTorch', 1, { uses: 0.9 }), empty(9), empty(10),
+  ];
+  const bag = [];
+  for (let i = 1; i <= 45; i++) bag.push(empty(i));
+  bag[0] = slot(1, 'resourceWood', 214); bag[1] = slot(2, 'resourceScrapIron', 37); bag[4] = slot(5, 'resourceCloth', 12);
+  bag[9] = slot(10, 'foodCanChili', 2);
+  const player = { belt: beltSlots, bag, held: 1, weight: 18.4, maxWeight: 45 };
+  const crate = [];
+  for (let i = 1; i <= 16; i++) crate.push(empty(i));
+  crate[0] = slot(1, 'gunRifleT1HuntingRifle', 1, { quality: 4, uses: 0.55 }); crate[1] = slot(2, 'ammo762mmBulletBall', 23);
+  crate[5] = slot(6, 'drinkJarBoiledWater', 1); crate[9] = slot(10, 'resourceScrapIron', 60);
+
+  function show(v) {
+    send({ action: 'lootClose' }); send({ action: 'close' });
+    const gun = v === 'gun';
+    send({ action: 'toolbelt', slots: beltSlots, selected: gun ? 1 : 4, held: gun ? 1 : 4, ammo: gun ? { name: 'ammo9mmBulletBall', icon: 'ammo9mmBulletBall', loaded: 12, capacity: 15, total: 84 } : false });
+    send({ action: 'toolbeltShown', shown: v === 'belt' || v === 'gun' });
+    if (v === 'loot') send({ action: 'loot', container: { label: 'Wooden Crate', kind: 'container', slots: crate, used: 4, size: 16, columns: 8 }, player });
+    if (v === 'inv') {
+      send({ action: 'sync', belt: beltSlots, bag, equipment: {}, held: 1, weight: 18.4, maxWeight: 45, stash: false, stats: null });
+      send({ action: 'open' });
+    }
+  }
+
+  inv.addEventListener('load', () => {
+    inv.contentWindow.fetch = fakeFetch;
+    show(new URLSearchParams(location.search).get('view') || 'gun');
+  });
+  for (const b of document.querySelectorAll('#bar button')) b.onclick = () => show(b.dataset.v);
+})();
+</script>
+</body>
+</html>

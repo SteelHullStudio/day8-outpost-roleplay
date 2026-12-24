@@ -1,7 +1,7 @@
 # orp-core
 
 The heart of Outpost Roleplay: characters, money, jobs with grades, society accounts and paychecks.
-Like `es_extended` on FiveM, but on Day8's Lua API. Server side only (no client part yet).
+The heart of ORP, on Day8's Lua API. Server side only (no client part yet).
 
 ## For server owners
 - `ensure orp-core` before every other `orp-` resource.
@@ -26,6 +26,7 @@ Like `es_extended` on FiveM, but on Day8's Lua API. Server side only (no client 
   screen of the game's tab bar off, the tab bar is gone too (Day8Core 0.7.94+). Set an entry to `true` to keep
   it. Names: `inventory`, `crafting`, `workstations`, `skills`, `character`, `quests`, `map`, `players`, `xp`,
   `books`, `loot`, `party`, `sleepers`, `bloodmoon`. A bare Day8 server keeps all of them: this is ORP's choice, not Day8's.
+  Loot comes back through orp-loot, which puts ORP's own containers in the game and decides for every container ([LOOT.md](LOOT.md)); without orp-loot, `loot = false` means no loot at all.
 - Permissions: the admin commands need the ace `orp.admin` (7DTD admins always have it). Give it to staff
   with `add_ace group.staff orp.admin allow` in day8.cfg.
 
@@ -34,7 +35,7 @@ Like `es_extended` on FiveM, but on Day8's Lua API. Server side only (no client 
 |---|---|---|
 | `/money` | everyone | your cash, bank and black money |
 | `/job` | everyone | your job, grade and salary |
-| `/pay <id> <amount>` | everyone | hand cash to a player within `PayDistance` metres |
+| `/pay <id> <amount>` | everyone | hand cash to a player within `PayDistance` metres (both are told, by character name) |
 | `/duty` | jobs with a duty place | on or off duty, at the job's duty place |
 | `/licenses` | everyone | your licences |
 | `/coords` | admins (`CoordsAdminOnly`), or everyone | shows or hides your position and heading on screen (Day8Core 0.7.28+; older: one chat line) |
@@ -96,6 +97,10 @@ core:AddSocietyMoney('mechanic', 500, 'repair invoice')
 - **Money is never an item.** Items live on the player's machine and a cheating client could fake
   them; money stays on the server.
 
+
+Paychecks and cash handed over (also "Give cash" in the player menu) show as notifications.
+
+Tests: `luajit resources/[orp]/orp-core/tests/stub_run.lua resources/[orp]/orp-core`.
 
 ## Not yet (ORP 0.1 continues)
 - Several characters per player and a creator screen: `orp-identity` (needs NUI for the screen).

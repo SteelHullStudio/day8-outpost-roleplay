@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>City Power &amp; Electrician Tablet</title>
+<link rel="stylesheet" href="orp.css">
+<script src="orp-rig.js" defer></script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="backdrop" id="root" hidden>
+  <main class="orp-panel shell" role="dialog" aria-label="City Power Electrician Tablet">
+    <header class="orp-head">
+      <span>City Power &mdash; Electrician Tablet</span>
+      <span class="orp-head-side" id="statusBadge"></span>
+    </header>
+
+    <div class="toolbar">
+      <div class="orp-segmented tabs" id="tabs" role="tablist">
+        <button type="button" data-tab="grid" aria-pressed="true">Grid Live</button>
+        <button type="button" data-tab="faults" aria-pressed="false">Faults &amp; Calls</button>
+        <button type="button" data-tab="workshop" aria-pressed="false">Workshop</button>
+        <button type="button" data-tab="customers" aria-pressed="false" id="customersTabBtn">Customers &amp; Meters</button>
+      </div>
+      <div class="toolbar-actions">
+        <button class="orp-btn orp-btn-ghost" id="dutyBtn" type="button" hidden>Duty</button>
+        <button class="orp-btn orp-btn-ghost" id="refreshBtn" type="button">Refresh</button>
+        <button class="orp-btn orp-btn-ghost" id="closeBtn" type="button">Close</button>
+      </div>
+    </div>
+
+    <div class="progress-banner" id="craftBanner" hidden>
+      <div class="progress-text" id="craftText">Crafting...</div>
+      <div class="bar"><div class="bar-fill" id="craftFill" style="width:0%"></div></div>
+    </div>
+
+    <div class="body orp-scroll" id="content"></div>
+  </main>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

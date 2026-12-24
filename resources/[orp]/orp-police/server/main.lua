@@ -4,6 +4,12 @@ local escaped = {}
 local function native(name) return rawget(_G, name) end
 
 local function reply(s, t) if type(s) == 'number' and s > 0 then SendChatMessage(s, t) end end
+
+local function notify(s, t, kind)
+    if type(s) ~= 'number' or s <= 0 then return end
+    local n = rawget(_G, 'Notify')
+    if n then n(s, t, { type = kind or 'info' }) else SendChatMessage(s, t) end
+end
 local function cur(n) return '$' .. tostring(math.floor(n)) end
 
 local function charId(player)
@@ -62,7 +68,7 @@ local function record(id, kind, detail, officer)
 end
 
 local function tellPolice(text)
-    for _, src in ipairs(onDutySources()) do reply(src, text) end
+    for _, src in ipairs(onDutySources()) do notify(src, text, 'error') end
 end
 
 local function distance(a, b)
@@ -117,6 +123,9 @@ local function isCuffed(player)
     return id ~= nil and GetPlayerData(id, 'cuffed') ~= nil
 end
 
+-- orp-police:cuffChanged (source or nil when not in town, cuffed, character id): for radios, phone calls and the like
+local function cuffChanged(id, cuffed) TriggerEvent('orp-police:cuffChanged', sourceOf(id), cuffed, id) end
+
 local function cuff(officer, target)
     local o, t, err = officerCheck(officer, target)
     if not o then return false, err end
@@ -124,6 +133,7 @@ local function cuff(officer, target)
     SetPlayerData(t, 'cuffed', { by = o, t = os.time() })
     setCuffBuff(t, true)
     record(t, 'cuffed', '', o)
+    cuffChanged(t, true)
     return true
 end
 
@@ -134,6 +144,7 @@ local function uncuff(officer, target)
     DeletePlayerData(t, 'cuffed')
     setCuffBuff(t, false)
     record(t, 'uncuffed', '', o)
+    cuffChanged(t, false)
     return true
 end
 
@@ -229,7 +240,7 @@ local function jail(officer, target, minutes, reason)
     reason = tostring(reason or ''):sub(1, 120)
     if reason == '' then return false, 'give a reason' end
     SetPlayerData(t, 'jail', { remaining = m * 60, total = m * 60, reason = reason, by = o, t = os.time() })
-    if isCuffed(t) then DeletePlayerData(t, 'cuffed'); setCuffBuff(t, false) end
+    if isCuffed(t) then DeletePlayerData(t, 'cuffed'); setCuffBuff(t, false); cuffChanged(t, false) end
     escaped[t] = nil
     teleport(t, Config.JailCell)
     record(t, 'jail', ('%d min: %s'):format(m, reason), o)
@@ -244,19 +255,22 @@ local function release(player, reason, officer)
     escaped[id] = nil
     teleport(id, Config.ReleasePoint)
     record(id, 'release', reason or '', officer)
-    reply(sourceOf(id), 'You are free to go.')
+    notify(sourceOf(id), 'You are free to go.', 'success')
     return true
 end
 
 local function jailTick()
     for _, p in ipairs(core:GetOnlinePlayers()) do
         local done = false
-        UpdatePlayerData(p.id, 'jail', function(j)
-            if j == nil then return nil end
-            j.remaining = math.max(0, (j.remaining or 0) - 60)
-            done = j.remaining == 0
-            return j
-        end)
+        -- only who is in jail: writing every player's empty jail field each minute changed nothing
+        if getJail(p.id) ~= nil then
+            UpdatePlayerData(p.id, 'jail', function(j)
+                if j == nil then return nil end
+                j.remaining = math.max(0, (j.remaining or 0) - 60)
+                done = j.remaining == 0
+                return j
+            end)
+        end
         if done then release(p.id, 'time served') end
     end
     SetTimeout(60000, jailTick)
@@ -278,37 +292,37 @@ local function near(source, target, metres)
 end
 
 RegisterCommand('cops', function(source)
-    reply(source, ('Police on duty: %d'):format(countOnDuty()))
+    notify(source, ('Police on duty: %d'):format(countOnDuty()))
 end, { help = 'How many police are on duty' })
 
 local function suspectCommand(fn, okText, usage)
     return function(source, args)
         local target = targetArg(args[1])
-        if type(target) ~= 'number' then return reply(source, usage) end
-        if not near(source, target, Config.InteractDistance) then return reply(source, 'Too far away.') end
+        if type(target) ~= 'number' then return notify(source, usage, 'error') end
+        if not near(source, target, Config.InteractDistance) then return notify(source, 'Too far away.', 'error') end
         local ok, err = fn(source, target)
-        if not ok then return reply(source, 'Not done: ' .. tostring(err)) end
-        reply(source, okText[1]:format(GetPlayerName(target) or target))
-        reply(target, okText[2])
+        if not ok then return notify(source, 'Not done: ' .. tostring(err), 'error') end
+        notify(source, okText[1]:format(GetPlayerName(target) or target), 'success')
+        notify(target, okText[2], okText[3])
     end
 end
 
-RegisterCommand('cuff', suspectCommand(cuff, { '%s is cuffed.', '[ff4040]You have been cuffed.[-]' }, 'Usage: /cuff <player id>'),
+RegisterCommand('cuff', suspectCommand(cuff, { '%s is cuffed.', 'You have been cuffed.', 'error' }, 'Usage: /cuff <player id>'),
     { help = 'Cuffs a player next to you (police on duty)', params = { { name = 'id' } } })
-RegisterCommand('uncuff', suspectCommand(uncuff, { '%s is uncuffed.', 'Your cuffs are off.' }, 'Usage: /uncuff <player id>'),
+RegisterCommand('uncuff', suspectCommand(uncuff, { '%s is uncuffed.', 'Your cuffs are off.', 'success' }, 'Usage: /uncuff <player id>'),
     { help = 'Removes cuffs (police on duty)', params = { { name = 'id' } } })
 
 RegisterCommand('search', function(source, args)
     local target = targetArg(args[1])
-    if type(target) ~= 'number' then return reply(source, 'Usage: /search <player id>') end
+    if type(target) ~= 'number' then return notify(source, 'Usage: /search <player id>', 'error') end
     local o, t, err = officerCheck(source, target)
-    if not o then return reply(source, 'Not done: ' .. err) end
-    if not near(source, target, Config.InteractDistance) then return reply(source, 'Too far away.') end
-    if Config.SearchNeedsCuffs and not isCuffed(t) then return reply(source, 'Cuff them first.') end
-    reply(target, 'You are being searched.')
+    if not o then return notify(source, 'Not done: ' .. err, 'error') end
+    if not near(source, target, Config.InteractDistance) then return notify(source, 'Too far away.', 'error') end
+    if Config.SearchNeedsCuffs and not isCuffed(t) then return notify(source, 'Cuff them first.', 'error') end
+    notify(target, 'You are being searched.')
     GetInventory(target, function(items, from)
-        if not items then return reply(source, 'Search failed: ' .. tostring(from)) end
-        if #items == 0 then return reply(source, 'Nothing found.') end
+        if not items then return notify(source, 'Search failed: ' .. tostring(from), 'error') end
+        if #items == 0 then return notify(source, 'Nothing found.') end
         reply(source, ('[ffd200]Search of %s[-] (%d stacks):'):format(nameOf(t), #items))
         for _, it in ipairs(items) do
             reply(source, ('%s x%d%s'):format(it.name, it.count, (it.quality or 0) > 0 and (' q' .. it.quality) or ''))
@@ -319,13 +333,15 @@ end, { help = 'Searches a cuffed player next to you (police on duty)', params = 
 
 RegisterCommand('confiscate', function(source, args)
     local target, item, count = targetArg(args[1]), args[2], tonumber(args[3] or '1')
-    if type(target) ~= 'number' or not item or not count or count < 1 then return reply(source, 'Usage: /confiscate <player id> <item> [count]') end
+    if type(target) ~= 'number' or not item or not count or count < 1 or count ~= math.floor(count) or count > 10000 then
+        return notify(source, 'Usage: /confiscate <player id> <item> [count]', 'error')
+    end
     local o, t, err = officerCheck(source, target)
-    if not o then return reply(source, 'Not done: ' .. err) end
-    if not near(source, target, Config.InteractDistance) then return reply(source, 'Too far away.') end
-    if not isCuffed(t) then return reply(source, 'Cuff them first.') end
+    if not o then return notify(source, 'Not done: ' .. err, 'error') end
+    if not near(source, target, Config.InteractDistance) then return notify(source, 'Too far away.', 'error') end
+    if not isCuffed(t) then return notify(source, 'Cuff them first.', 'error') end
     local ok, perr = pcall(TakeItem, target, item, count, function(taken, r)
-        if not taken then return reply(source, 'Not taken: ' .. tostring(r)) end
+        if not taken then return notify(source, 'Not taken: ' .. tostring(r), 'error') end
         UpdateResourceKvp('evidence', function(e)
             e = e or {}
             table.insert(e, 1, { t = os.time(), item = item, count = count, from = t, by = o })
@@ -333,75 +349,76 @@ RegisterCommand('confiscate', function(source, args)
             return e
         end)
         record(t, 'confiscated', ('%s x%d'):format(item, count), o)
-        reply(source, ('Confiscated %s x%d into evidence.'):format(item, count))
-        reply(target, ('The police took %s x%d.'):format(item, count))
+        notify(source, ('Confiscated %s x%d into evidence.'):format(item, count), 'success')
+        notify(target, ('The police took %s x%d.'):format(item, count), 'error')
     end)
-    if not ok then reply(source, 'Not taken: ' .. tostring(perr)) end
+    if not ok then notify(source, 'Not taken: ' .. tostring(perr), 'error') end
 end, { help = 'Takes items from a cuffed player into evidence (police on duty)', params = { { name = 'id' }, { name = 'item' }, { name = 'count' } } })
 
 RegisterCommand('fine', function(source, args)
     local target = targetArg(args[1])
-    if type(target) ~= 'number' or not args[2] then return reply(source, 'Usage: /fine <player id> <amount> <reason>') end
-    if not near(source, target, Config.FineDistance) then return reply(source, 'Too far away.') end
+    if type(target) ~= 'number' or not args[2] then return notify(source, 'Usage: /fine <player id> <amount> <reason>', 'error') end
+    if not near(source, target, Config.FineDistance) then return notify(source, 'Too far away.', 'error') end
     local ok, res = fine(source, target, args[2], table.concat(args, ' ', 3))
-    if not ok then return reply(source, 'Not fined: ' .. tostring(res)) end
-    reply(source, ('Fine #%d written.'):format(res))
-    reply(target, ('[ff4040]You got fine #%d of %s.[-] /fines, /payfine %d'):format(res, cur(tonumber(args[2])), res))
+    if not ok then return notify(source, 'Not fined: ' .. tostring(res), 'error') end
+    notify(source, ('Fine #%d of %s written for %s.'):format(res, cur(tonumber(args[2])), GetPlayerName(target) or target), 'success')
+    notify(target, ('You got fine #%d of %s. /fines, /payfine %d'):format(res, cur(tonumber(args[2])), res), 'error')
 end, { help = 'Writes a fine (police on duty)', params = { { name = 'id' }, { name = 'amount' }, { name = 'reason' } } })
 
 RegisterCommand('fines', function(source)
     local list = getFines(source)
-    if #list == 0 then return reply(source, 'You have no unpaid fines.') end
+    if #list == 0 then return notify(source, 'You have no unpaid fines.') end
     for _, f in ipairs(list) do reply(source, ('#%d %s: %s'):format(f.id, cur(f.amount), f.reason)) end
     reply(source, '/payfine <number> or /payfine all (paid from your bank)')
 end, { help = 'Your unpaid fines' })
 
 RegisterCommand('payfine', function(source, args)
-    if not args[1] then return reply(source, 'Usage: /payfine <number|all>') end
+    if not args[1] then return notify(source, 'Usage: /payfine <number|all>', 'error') end
     local ok, res = payFine(source, args[1] == 'all' and 'all' or tonumber(args[1]))
-    reply(source, ok and ('Paid %s.'):format(cur(res)) or ('Not paid: ' .. tostring(res)))
+    notify(source, ok and ('Paid %s.'):format(cur(res)) or ('Not paid: ' .. tostring(res)), ok and 'success' or 'error')
 end, { help = 'Pays a fine from your bank', params = { { name = 'number', help = 'fine number or all' } } })
 
 RegisterCommand('cancelfine', function(source, args)
     local target = targetArg(args[1])
-    if not target or not tonumber(args[2] or '') then return reply(source, 'Usage: /cancelfine <player id or SteamID64> <fine number>') end
+    if not target or not tonumber(args[2] or '') then return notify(source, 'Usage: /cancelfine <player id or SteamID64> <fine number>', 'error') end
     local ok, err = cancelFine(source, target, args[2])
-    reply(source, ok and 'Fine cancelled.' or ('Not cancelled: ' .. tostring(err)))
+    notify(source, ok and 'Fine cancelled.' or ('Not cancelled: ' .. tostring(err)), ok and 'success' or 'error')
+    if ok then notify(type(target) == 'number' and target or sourceOf(target), ('Fine #%s was cancelled.'):format(tostring(args[2])), 'success') end
 end, { help = 'Cancels a wrong fine (police on duty)', params = { { name = 'id' }, { name = 'number' } } })
 
 RegisterCommand('jail', function(source, args)
     local target = targetArg(args[1])
-    if type(target) ~= 'number' or not args[2] then return reply(source, 'Usage: /jail <player id> <minutes> <reason>') end
-    if not near(source, target, Config.InteractDistance) then return reply(source, 'Too far away.') end
-    if not inZone(target, Config.Jail.id) then return reply(source, 'Bring them to the ' .. Config.Jail.label .. ' first.') end
+    if type(target) ~= 'number' or not args[2] then return notify(source, 'Usage: /jail <player id> <minutes> <reason>', 'error') end
+    if not near(source, target, Config.InteractDistance) then return notify(source, 'Too far away.', 'error') end
+    if not inZone(target, Config.Jail.id) then return notify(source, 'Bring them to the ' .. Config.Jail.label .. ' first.', 'error') end
     local ok, err = jail(source, target, args[2], table.concat(args, ' ', 3))
-    if not ok then return reply(source, 'Not jailed: ' .. tostring(err)) end
-    reply(source, ('%s is jailed for %s min.'):format(GetPlayerName(target) or target, args[2]))
-    reply(target, ('[ff4040]You are jailed for %s minutes.[-] Time only counts while you are online. /jailtime'):format(args[2]))
+    if not ok then return notify(source, 'Not jailed: ' .. tostring(err), 'error') end
+    notify(source, ('%s is jailed for %s min.'):format(GetPlayerName(target) or target, args[2]), 'success')
+    notify(target, ('You are jailed for %s minutes. Time only counts while you are online. /jailtime'):format(args[2]), 'error')
 end, { help = 'Jails a player at the jail (police on duty)', params = { { name = 'id' }, { name = 'minutes' }, { name = 'reason' } } })
 
 RegisterCommand('unjail', function(source, args)
     local target = targetArg(args[1])
-    if not target then return reply(source, 'Usage: /unjail <player id or SteamID64>') end
-    if not onDuty(source) and not IsPlayerAceAllowed(source, 'orp.admin') then return reply(source, 'Only for police on duty.') end
+    if not target then return notify(source, 'Usage: /unjail <player id or SteamID64>', 'error') end
+    if not onDuty(source) and not IsPlayerAceAllowed(source, 'orp.admin') then return notify(source, 'Only for police on duty.', 'error') end
     local ok, err = release(target, 'released by ' .. tostring(charId(source)), charId(source))
-    reply(source, ok and 'Released.' or ('Not released: ' .. tostring(err)))
+    notify(source, ok and 'Released.' or ('Not released: ' .. tostring(err)), ok and 'success' or 'error')
 end, { help = 'Releases a prisoner (police on duty)', params = { { name = 'id' } } })
 
 local function licenseCommand(give)
     return function(source, args)
         local target, kind = targetArg(args[1]), args[2]
-        if not target or not kind then return reply(source, ('Usage: /%s <player id or SteamID64> <%s>'):format(give and 'givelicense' or 'revokelicense', 'weapon|driver|hunting')) end
+        if not target or not kind then return notify(source, ('Usage: /%s <player id or SteamID64> <%s>'):format(give and 'givelicense' or 'revokelicense', 'weapon|driver|hunting'), 'error') end
         if not onDuty(source) or core:GetJob(source).grade < Config.LicenseGrade then
-            return reply(source, ('Only police on duty from grade %d.'):format(Config.LicenseGrade))
+            return notify(source, ('Only police on duty from grade %d.'):format(Config.LicenseGrade), 'error')
         end
-        if not Config.PoliceLicenses[kind] then return reply(source, 'Police do not hand out that licence.') end
+        if not Config.PoliceLicenses[kind] then return notify(source, 'Police do not hand out that licence.', 'error') end
         local fn = give and core.AddLicense or core.RemoveLicense
         local ok, err = fn(core, target, kind, charId(source))
-        if not ok then return reply(source, 'Not done: ' .. tostring(err)) end
+        if not ok then return notify(source, 'Not done: ' .. tostring(err), 'error') end
         record(charId(target), give and 'licence' or 'revoked', kind, charId(source))
-        reply(source, 'Done.')
-        reply(type(target) == 'number' and target or sourceOf(target), ('Your %s licence was %s.'):format(kind, give and 'issued' or 'revoked'))
+        notify(source, ('%s licence %s for %s.'):format(kind, give and 'issued' or 'revoked', nameOf(charId(target))), 'success')
+        notify(type(target) == 'number' and target or sourceOf(target), ('Your %s licence was %s.'):format(kind, give and 'issued' or 'revoked'), give and 'success' or 'error')
     end
 end
 RegisterCommand('givelicense', licenseCommand(true), { help = 'Issues a licence (police on duty)', params = { { name = 'id' }, { name = 'licence' } } })
@@ -409,15 +426,15 @@ RegisterCommand('revokelicense', licenseCommand(false), { help = 'Revokes a lice
 
 RegisterCommand('jailtime', function(source)
     local j = getJail(source)
-    reply(source, j and ('%d min left: %s'):format(math.ceil(j.remaining / 60), j.reason) or 'You are not in jail.')
+    notify(source, j and ('%d min left: %s'):format(math.ceil(j.remaining / 60), j.reason) or 'You are not in jail.')
 end, { help = 'Your time left in jail' })
 
 RegisterCommand('records', function(source, args)
     local target = targetArg(args[1])
-    if not target then return reply(source, 'Usage: /records <player id or SteamID64>') end
-    if not onDuty(source) then return reply(source, 'Only for police on duty.') end
+    if not target then return notify(source, 'Usage: /records <player id or SteamID64>', 'error') end
+    if not onDuty(source) then return notify(source, 'Only for police on duty.', 'error') end
     local id = charId(target)
-    if not id or not core:GetCharacter(id) then return reply(source, 'Unknown player.') end
+    if not id or not core:GetCharacter(id) then return notify(source, 'Unknown player.', 'error') end
     local fines, j = getFines(id), getJail(id)
     local owed = 0
     for _, f in ipairs(fines) do owed = owed + f.amount end
@@ -436,11 +453,11 @@ AddEventHandler('zoneExit', function(player, zone)
     if zone ~= Config.Jail.id then return end
     local id = charId(player.source)
     if not id or not getJail(id) or escaped[id] then return end
-    if teleport(id, Config.JailCell) then return reply(player.source, 'You cannot leave the jail.') end
+    if teleport(id, Config.JailCell) then return notify(player.source, 'You cannot leave the jail.', 'error') end
     escaped[id] = true
     record(id, 'escape', '')
     log(nameOf(id) .. ' left the jail')
-    tellPolice(('[ff4040]%s escaped from the jail![-]'):format(nameOf(id)))
+    tellPolice(('%s escaped from the jail!'):format(nameOf(id)))
 end)
 
 AddEventHandler('zoneEnter', function(player, zone)
@@ -456,15 +473,18 @@ AddEventHandler('orp:playerLoaded', function(source)
     local j = GetPlayerData(id, 'jail')
     if j then
         teleport(id, Config.JailCell)
-        reply(source, ('[ff4040]You are in jail: %d min left.[-] %s'):format(math.ceil(j.remaining / 60),
-            native('SetPlayerPosition') and '' or 'Go back to the ' .. Config.Jail.label .. '.'))
+        notify(source, ('You are in jail: %d min left. %s'):format(math.ceil(j.remaining / 60),
+            native('SetPlayerPosition') and '' or 'Go back to the ' .. Config.Jail.label .. '.'), 'error')
     end
+    -- the cuff buff lives in the player's game, not with the character: another character of the same player is not cuffed
     if GetPlayerData(id, 'cuffed') then
         setCuffBuff(id, true)
-        reply(source, '[ff4040]You are still cuffed.[-]')
+        notify(source, 'You are still cuffed.', 'error')
+    else
+        setCuffBuff(id, false)
     end
     local fines = GetPlayerData(id, 'fines') or {}
-    if #fines > 0 then reply(source, ('You have %d unpaid fines. /fines'):format(#fines)) end
+    if #fines > 0 then notify(source, ('You have %d unpaid fines. /fines'):format(#fines)) end
 end)
 
 AddEventHandler('playerDropped', function(player)

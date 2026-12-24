@@ -1,4 +1,4 @@
--- orp-core database bridge: talks to the standalone d8-mysql resource (RuisSoftware/day8-mysql) when installed,
+-- orp-core database bridge: talks to the standalone d8-mysql resource (SteelHullStudio/day8-mysql) when installed,
 -- so every ORP resource can use exports['orp-core']:DbQuery(...) without coupling directly to a DB driver.
 -- Falls back cleanly (DbReady() == false) on KVP-only servers.
 

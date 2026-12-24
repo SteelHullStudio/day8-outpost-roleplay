@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <title>Map</title>
 <link rel="stylesheet" href="orp.css">
+<script src="orp-rig.js" defer></script>
 <style>
   :root {
     --glass: var(--orp-bg);
@@ -106,6 +107,7 @@
         <button class="chip on" id="showBlips"><i class="dot" style="background:var(--accent)"></i>Places</button>
         <button class="chip on" id="showPois"><i class="dot" style="background:var(--t2)"></i>POIs</button>
         <button class="chip on" id="showNames">Names</button>
+        <button class="chip" id="toggleHd" title="Switch between standard (2048px) and HD (4096px) world map">HD</button>
       </div>
     </div>
     <div class="list" id="list"></div>
@@ -151,7 +153,19 @@
   let info = null, img = null, pois = [], blips = [];
   let player = { x: 0, z: 0, heading: 0 }, waypoint = null;
   let tiers = new Set([0, 1, 2, 3, 4, 5]);
+  // The game's key name (Config.Key) as the page sees it: while the map has the keyboard the game does not see the key,
+  // so the page closes on it too.
+  const KEYNAMES = { lmenu: 'alt', rmenu: 'alt', lcontrol: 'control', rcontrol: 'control', lshift: 'shift', rshift: 'shift', return: 'enter', back: 'backspace', space: ' ', capital: 'capslock' };
+  const keyName = k => { k = String(k || '').toLowerCase(); return KEYNAMES[k] || k; };
+  let closeKey = 'm';
   let showBlips = true, showPois = true, showNames = true;
+  let hdMap = false;
+  try { hdMap = localStorage.getItem('orp_map_hd') === '1'; } catch {}
+  $('toggleHd').classList.toggle('on', hdMap);
+  const isNoisePoi = p => {
+    const n = String((p && (p.name || p.label)) || '').toLowerCase();
+    return n.startsWith('sign_') || n.startsWith('part_') || n.startsWith('street_') || n.startsWith('road_') || n.startsWith('rubble_') || n.startsWith('deco_');
+  };
   let camX = 0, camZ = 0, zoom = 1, fit = 1;
   let selected = null, hover = null, loaded = false;
   const dpr = () => window.devicePixelRatio || 1;
@@ -325,38 +339,54 @@
       `<button class="chip${tiers.has(t) ? ' on' : ''}" data-t="${t}"><i class="dot" style="background:${TIER_COLORS[t]}"></i>${t}</button>`).join('');
   }
 
+  async function loadMapImage() {
+    $('loading').style.display = 'flex';
+    $('loading').textContent = hdMap ? 'Loading HD map…' : 'Loading the map…';
+    const m = await post('__day8_map', { hd: hdMap });
+    if (!m || m.error) {
+      $('loading').textContent = 'The map is not available' + (m && m.error ? `: ${m.error}` : '');
+      return m;
+    }
+    info = m;
+    $('worldName').textContent = (m.world || '') + (m.hd ? ' · HD' : '');
+    fit = Math.min(cv.width, cv.height) / (m.size || 6144);
+    if (m.imageParts > 0) {
+      const parts = [];
+      for (let i = 0; i < m.imageParts; i++) {
+        $('loading').textContent = `${hdMap ? 'Loading HD map…' : 'Loading the map…'} ${Math.round((i / m.imageParts) * 100)}%`;
+        const part = await post('__day8_map_part', { part: i });
+        if (!part || part.error || part.key !== m.imageKey) { parts.length = 0; break; }
+        parts.push(part.data);
+      }
+      if (parts.length === m.imageParts) {
+        const im = new Image();
+        im.onload = () => { img = im; $('loading').style.display = 'none'; draw(); };
+        im.src = parts.join('');
+      } else $('loading').textContent = 'The map image could not be loaded';
+    } else $('loading').textContent = 'No map image for this world';
+    return m;
+  }
+
+  $('toggleHd').addEventListener('click', () => {
+    hdMap = !hdMap;
+    $('toggleHd').classList.toggle('on', hdMap);
+    try { localStorage.setItem('orp_map_hd', hdMap ? '1' : '0'); } catch {}
+    loadMapImage();
+  });
+
   async function load() {
     if (!loaded) {
-      const m = await post('__day8_map');
+      const m = await loadMapImage();
       if (m && !m.error) {
-        info = m;
-        $('worldName').textContent = m.world || '';
-        fit = Math.min(cv.width, cv.height) / (m.size || 6144);
         const list = [];
         for (let off = 0; off !== null && off !== undefined && list.length < 20000;) {
           const p = await post('__day8_pois', { offset: off });
           if (!p || !Array.isArray(p.pois)) break;
-          list.push(...p.pois);
+          for (const it of p.pois) if (!isNoisePoi(it)) list.push(it);
           off = p.next;
         }
         pois = list;
         loaded = true;
-        if (m.imageParts > 0) {
-          const parts = [];
-          for (let i = 0; i < m.imageParts; i++) {
-            $('loading').textContent = `Loading the map… ${Math.round((i / m.imageParts) * 100)}%`;
-            const part = await post('__day8_map_part', { part: i });
-            if (!part || part.error || part.key !== m.imageKey) { parts.length = 0; break; }
-            parts.push(part.data);
-          }
-          if (parts.length === m.imageParts) {
-            const im = new Image();
-            im.onload = () => { img = im; $('loading').style.display = 'none'; draw(); };
-            im.src = parts.join('');
-          } else $('loading').textContent = 'The map image could not be loaded';
-        } else $('loading').textContent = 'No map image for this world';
-      } else {
-        $('loading').textContent = 'The map is not available' + (m && m.error ? `: ${m.error}` : '');
       }
     }
     const b = await post('__day8_blips');
@@ -454,13 +484,14 @@
   window.addEventListener('keydown', e => {
     if (!wrap.classList.contains('open')) return;
     const typing = document.activeElement === $('search');
-    if (e.key === 'Escape' || (!typing && e.key.toLowerCase() === 'm')) { e.preventDefault(); post('close'); }
+    if (e.key === 'Escape' || (!typing && String(e.key || '').toLowerCase() === closeKey)) { e.preventDefault(); post('close'); }
     else if (!typing && e.key.toLowerCase() === 'c') { focusOn(player); }
   });
 
   window.addEventListener('message', e => {
     const d = e.data || {};
     if (d.action === 'open') {
+      if (d.key) closeKey = keyName(d.key);
       if (d.loc && d.loc.pos) player = { x: d.loc.pos.x || 0, z: d.loc.pos.z || 0, heading: d.loc.heading || 0 };
       if (Array.isArray(d.tiers) && !wrap.classList.contains('open') && !loaded) tiers = new Set(d.tiers.map(Number));
       waypoint = d.waypoint || null;
@@ -470,7 +501,8 @@
       $('me').textContent = 'You: ' + fmtCoord(player.x, player.z);
     } else if (d.action === 'close') {
       wrap.classList.remove('open'); $('tip').style.display = 'none'; select(null);
-    } else if (d.action === 'pos' && d.loc && d.loc.pos) {
+    } else if ((d.action === 'pos' && d.loc && d.loc.pos) || (d.type === 'day8:location' && d.location && d.location.pos)) {
+      if (d.type) d.loc = d.location;
       player = { x: d.loc.pos.x || 0, z: d.loc.pos.z || 0, heading: d.loc.heading || 0 };
       $('me').textContent = 'You: ' + fmtCoord(player.x, player.z);
       showWaypoint(); draw();

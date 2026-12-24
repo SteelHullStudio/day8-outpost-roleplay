@@ -1,7 +1,7 @@
 name 'orp-fuel'
-version '0.1.0'
+version '0.1.2'
 author 'Steel Hull Studio'
-description 'LegacyFuel-style petrol stations: map blips, pump interactions, live refuel pricing via orp-core and SetVehicleFuel'
+description 'Petrol stations: map blips, pump interactions, live refuel pricing via orp-core and SetVehicleFuel'
 game_version '3.5'
 
 dependencies { 'orp-core' }

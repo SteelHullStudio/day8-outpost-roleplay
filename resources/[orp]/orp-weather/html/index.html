@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Weather</title>
+<link rel="stylesheet" href="orp.css">
+<script src="orp-rig.js" defer></script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="orp-weather">
+  <section class="wx" id="wx" hidden aria-label="Weather">
+    <div class="wx-line">
+      <span class="wx-icon" id="wx-icon" aria-hidden="true"></span>
+      <span class="wx-cond" id="wx-cond"></span>
+      <span class="wx-sep" aria-hidden="true"></span>
+      <span class="wx-temp" id="wx-temp"></span>
+      <span class="wx-sep" id="wx-wind-sep" aria-hidden="true"></span>
+      <span class="wx-wind" id="wx-wind"></span>
+      <span class="wx-sep" id="wx-shelter-sep" aria-hidden="true"></span>
+      <span class="wx-shelter" id="wx-shelter"></span>
+    </div>
+    <div class="wx-alert" id="wx-alert" hidden><i aria-hidden="true"></i><span id="wx-alert-text"></span></div>
+  </section>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

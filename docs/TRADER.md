@@ -31,7 +31,7 @@ the vanilla trader:
 | `/shops` | every trader, shop and buyer with its distance |
 | `/shop` | what the shop you stand in sells: price, stock, the daily deal, your discounts |
 | `/buy <number or item> [count] [cash\|bank]` | buys; pays cash when it covers the price, else bank (black market: black money). The goods drop at your feet. |
-| `/sell <item> <count\|all>` | sells to the trader, shop or buyer you stand in |
+| `/sell <item> <count\|all>` | sells to the trader, shop or buyer you stand in; one sale at a time, and the money goes to the character that sold, also when the game answers after you left |
 | `/prices` | what the place you stand in pays per piece |
 | `/robstore` | robs the store you stand in (see below) |
 
@@ -48,6 +48,9 @@ notifications. Until then the commands work anywhere inside the shop's area and 
 - **Selling back:** traders and stores buy their own goods back at `SellPercent` (35%) of the current
   price, in cash, up to `MaxStockFactor` x full stock. Goods a pawn shop only buys leave its stock again
   at the same pace.
+- **Piece by piece:** a purchase of several pieces pays each at the price the shelf asks when it is its turn, and a
+  sale is paid the same way as the shelf fills; a sale stops at the piece that would fetch nothing. Buying a shelf
+  empty and selling it back always costs money.
 - **Daily deal:** one item per shop per day, `DealPercent` (25%) off.
 - **Reputation:** money spent at one shop gives Regular (2000, -5%), Loyal (10000, -10%) or VIP
   (50000, -15%) there.
@@ -62,6 +65,8 @@ notifications. Until then the commands work anywhere inside the shop's area and 
 per `CooldownMinutes` (60) per store. Every officer on duty gets a silent alarm with the place
 (orp-dispatch). The robber must stay in the store for `Seconds` (90). Leaving fails the robbery; staying
 pays 800 to 2500 in black money.
+
+Tests: `luajit resources/[orp]/orp-trader/tests/stub_run.lua resources/[orp]/orp-trader`.
 
 ## For resource developers
 `GetShops()`, `GetStock(shop)`, `QuoteBuy(player, shop, item|number, count)`, `Buy(player, shop, item,

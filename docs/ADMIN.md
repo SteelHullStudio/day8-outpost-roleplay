@@ -20,11 +20,32 @@ add_principal identifier.steam:7656119xxxxxxxxxx group.staff
 | `/unban <SteamID64>` | admin | lifts a ban |
 | `/bans` | admin | the last bans |
 
-- Staff who join get a line with the number of open reports.
+- Staff who join get a line with the number of open reports, once; a later spawn (a teleport, a respawn) repeats it only when there are more than before.
 - Reports survive restarts (resource value `reports`, at most `MaxOpenReports`, oldest dropped first).
 - Every staff action and report goes to `orp:log` (Discord through orp-logs).
 - Exports: `GetOpenReports()`, `AddReport(source, text)`, `CloseReport(id)`.
 
+## Staff panel
+`/admin [players|reports|tools|creative]` opens the panel (staff); `CreativeKey` (U) and `/items` open the item menu
+(`SpawnAce`), `StaffKey` (off by default) the staff tabs. The key that opens the panel closes it again, except while
+typing in a field; Esc always closes.
+
+- **Heal** gets a downed player back up (orp-ems ends the bleed-out and the medics' call when Day8 reports the
+  revive), cures every orp-health injury and illness, and takes the game's own bad buffs away (bleeding, infection,
+  dysentery, fire, radiation ...). The player is told who healed them.
+- **Teleport to / bring / to reporter** go through Day8's `SetPlayerPosition`; a refused teleport says why.
+- **Reports** reach open staff panels at once (new, claimed, closed); the reporter gets a notification when theirs is
+  handled. The `/report` cooldown is kept per Steam account, so leaving and joining again does not reset it.
+- **Weather** applies a d8-weather preset to every biome (`WeatherPresets`, names d8-weather knows) or goes back to the
+  natural weather; without d8-weather running the panel says so. The old default list (with cloudy and bloodmoon, which
+  d8-weather does not have) is replaced by the current one, with a line in the log.
+- **Ban** from the panel or `/ban` reports a refusal (for example a player who left) instead of claiming success.
+- **Spawning items**: when the game did not put them in the bag, they go to the player's feet; a refusal there reaches
+  the staff member who spawned them.
+
+Item icons in the panel come in parts through orp-ui's `orp-icons.js`: one icon too big for one answer is left out and the
+others still show.
+
 ## Not yet
-- Teleport (`/goto`, `/bring`) and spectate: they need Day8 natives that are still planned.
-- A staff panel in HTML (needs NUI, ORP 0.2); refunds and a staff tag come with it.
+- Spectate.
+- Refunds and a staff tag.

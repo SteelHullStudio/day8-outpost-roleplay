@@ -1,7 +1,7 @@
 name 'orp-phone'
-version '0.1.2'
+version '0.4.1'
 author 'Steel Hull Studio'
-description 'qb-phone style NUI smartphone: Bank transfers, SMS messages, 911 Services dispatch and City Feed'
+description 'Smartphone: messages (also to characters not in town), calls between phones (with orp-voice), contacts, bank transfers, 911 services, the city feed and a directory; every character keeps a phone number of its own.'
 game_version '3.5'
 
 dependencies { 'orp-core' }
@@ -9,4 +9,4 @@ config 'config.lua'
 ui_page 'ui/index.html'
 server_scripts { 'server/*.lua' }
 client_scripts { 'client/*.lua' }
-files { 'ui/*' }
+files { 'ui/*', 'ui/fonts/*' }

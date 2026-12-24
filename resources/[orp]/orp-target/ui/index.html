@@ -2,58 +2,75 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<title>Interact</title>
+<link rel="stylesheet" href="orp.css">
+<script src="orp-rig.js" defer></script>
+<script src="orp-icons.js"></script>
 <style>
-  * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
-  html, body { width: 100%; height: 100%; background: transparent; overflow: hidden; user-select: none; }
+  html, body { width: 100%; height: 100%; }
   #wrap {
-    display: none;
-    position: fixed;
-    left: 52%;
-    top: 48%;
-    min-width: 210px;
-    background: rgba(15, 20, 28, 0.92);
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    border-radius: 10px;
-    padding: 8px;
-    color: #eef2f7;
-    box-shadow: 0 12px 32px rgba(0,0,0,0.45);
+    display: none; position: fixed; left: 53%; top: 50%; transform: translateY(-50%);
+    width: 23rem; max-height: 80vh; flex-direction: column;
+    animation: orp-rise 0.14s var(--orp-ease);
   }
-  #title {
-    font-size: 11px;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: #8fa3bf;
-    padding: 4px 8px 6px;
-    border-bottom: 1px solid rgba(255,255,255,0.08);
-    margin-bottom: 6px;
-  }
+  #wrap.open { display: flex; }
+  .orp-head { justify-content: flex-start; min-height: 2.6rem; font-size: 1.1rem; }
+  #sub { padding: 0.45rem 1.1rem 0; font-size: 0.85rem; color: var(--orp-muted); }
+  #sub:empty { display: none; }
+  #list { padding: 0.5rem; display: flex; flex-direction: column; gap: 2px; overflow-y: auto; }
+  .hdr { padding: 0.6rem 0.4rem 0.25rem; }
   .opt {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    width: 100%;
-    border: 0;
-    background: transparent;
-    color: #eef2f7;
-    padding: 8px 10px;
-    border-radius: 7px;
-    font-size: 13px;
-    text-align: left;
-    cursor: pointer;
+    display: grid; grid-template-columns: 1.6rem 1fr auto; align-items: center; gap: 0 0.6rem;
+    width: 100%; padding: 0.55rem 0.7rem; text-align: left; cursor: pointer;
+    font: 600 1rem var(--orp-font); color: var(--orp-text);
+    background: var(--orp-panel-2); border: 0; border-left: 3px solid transparent; border-radius: var(--orp-radius-sm);
   }
-  .opt:hover { background: rgba(80, 160, 255, 0.22); }
-  .icon { width: 16px; text-align: center; opacity: 0.85; }
+  .opt:hover, .opt.sel { background: var(--orp-panel-3); border-left-color: var(--orp-accent); }
+  .opt.off { opacity: 0.45; cursor: default; }
+  .opt.off:hover { background: var(--orp-panel-2); border-left-color: transparent; }
+  .opt.ask { background: var(--orp-accent-soft); border-left-color: var(--orp-accent-2); }
+  .ico {
+    width: 1.6rem; height: 1.6rem; display: grid; place-items: center; font-size: 0.85rem; font-weight: 700;
+    color: var(--orp-muted); background: var(--orp-slot); border: 1px solid var(--orp-line); border-radius: var(--orp-radius-sm);
+  }
+  .ico.img { width: 2.2rem; height: 2.2rem; background: var(--orp-slot); }
+  .ico img { width: 100%; height: 100%; object-fit: contain; }
+  .opt:has(.ico.img) { grid-template-columns: 2.2rem 1fr auto; }
+  .txt { min-width: 0; }
+  .desc { display: block; margin-top: 0.1rem; font-size: 0.82rem; font-weight: 500; color: var(--orp-faint); }
+  .opt.ask .desc { color: #ffb4b4; }
+  .right { font-variant-numeric: tabular-nums; color: var(--orp-muted); font-size: 0.95rem; }
+  .key { font-size: 0.75rem; color: var(--orp-faint); }
+  form.inputs {
+    display: flex; flex-direction: column; gap: 0.5rem; padding: 0.6rem 0.7rem 0.75rem;
+    background: var(--orp-panel); border-left: 3px solid var(--orp-accent);
+  }
+  form.inputs .row { display: flex; gap: 0.5rem; }
+  form.inputs .row .orp-btn { flex: 1; }
+  .foot { padding: 0.45rem 1.1rem 0.6rem; border-top: 1px solid var(--orp-line); }
 </style>
 </head>
 <body>
-<div id="wrap">
-  <div id="title">Target</div>
-  <div id="list"></div>
+<div id="wrap" class="orp-panel" role="dialog" aria-labelledby="title">
+  <header class="orp-head"><span id="title">Target</span></header>
+  <div id="sub"></div>
+  <div id="list" class="orp-scroll" role="menu"></div>
+  <div class="foot orp-hint">Click or 1-9 to choose, arrows and Enter, Esc to close</div>
 </div>
 <script>
   const wrap = document.getElementById('wrap');
   const titleEl = document.getElementById('title');
+  const subEl = document.getElementById('sub');
   const listEl = document.getElementById('list');
+  let items = [];
+  let buttons = [];
+  let sel = -1;
+  let asking = -1;
+  let formOpen = null;
+  // The game's key name (Config.Key) as the page sees it: the menu closes on it too, as the key toggles it in the game.
+  const KEYNAMES = { lmenu: 'alt', rmenu: 'alt', lcontrol: 'control', rcontrol: 'control', lshift: 'shift', rshift: 'shift', return: 'enter', back: 'backspace', space: ' ', capital: 'capslock' };
+  const keyName = (k) => { k = String(k || '').toLowerCase(); return KEYNAMES[k] || k; };
+  let closeKey = 'alt';
 
   function post(name, data) {
     fetch(`https://orp-target/${name}`, {
@@ -63,28 +80,213 @@
     }).catch(() => {});
   }
 
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+
+  const icons = {};
+  function paintIcons() {
+    listEl.querySelectorAll('.ico[data-item]').forEach((e) => {
+      const src = icons[e.dataset.item];
+      if (src && !e.firstChild) { const img = el('img'); img.src = src; img.alt = ''; e.appendChild(img); }
+    });
+  }
+  function loadIcons(names) {
+    const missing = [...new Set(names.filter((n) => n && !(n in icons)))];
+    paintIcons();
+    if (!missing.length) return;
+    if (!window.ORPIcons) return;
+    missing.forEach((n) => { icons[n] = null; });
+    // in parts (orp-icons.js): an icon too big for one answer stays missing, the others still come
+    window.ORPIcons.request(null, missing, (m) => { Object.assign(icons, m); paintIcons(); });
+  }
+
+  function selectable(i) { const o = items[i]; return o && !o.header && !o.disabled; }
+
+  function setSel(i) {
+    sel = i;
+    buttons.forEach((b, j) => { if (b) b.classList.toggle('sel', j === i); });
+    if (buttons[i]) buttons[i].scrollIntoView({ block: 'nearest' });
+  }
+
+  function closeForm() {
+    if (formOpen) { formOpen.remove(); formOpen = null; }
+  }
+
+  function resetAsk() {
+    if (asking >= 0 && buttons[asking]) {
+      buttons[asking].classList.remove('ask');
+      const d = buttons[asking].querySelector('.desc');
+      const o = items[asking];
+      if (d) { d.textContent = o.description || ''; d.hidden = !o.description; }
+    }
+    asking = -1;
+  }
+
+  function send(i, values) { post('select', { index: items[i].index, values: values || {} }); }
+
+  function openForm(i) {
+    closeForm();
+    const o = items[i];
+    const f = el('form', 'inputs');
+    const fields = [];
+    (o.inputs || []).forEach((inp) => {
+      const wrapI = el('label');
+      wrapI.appendChild(el('span', 'orp-label', inp.label || inp.name));
+      let field;
+      if (inp.type === 'select') {
+        field = el('select', 'orp-select');
+        (inp.options || []).forEach((opt) => {
+          const op = el('option', null, opt.label || opt.value);
+          op.value = opt.value;
+          field.appendChild(op);
+        });
+        if (inp.default) field.value = inp.default;
+      } else {
+        field = el('input', 'orp-input');
+        field.type = inp.type === 'number' ? 'number' : 'text';
+        if (inp.type === 'number') {
+          if (inp.min != null) field.min = inp.min;
+          if (inp.max != null) field.max = inp.max;
+          field.step = 1;
+        } else {
+          field.maxLength = inp.maxLength || 80;
+        }
+        if (inp.placeholder) field.placeholder = inp.placeholder;
+        if (inp.default != null) field.value = inp.default;
+      }
+      field.dataset.name = inp.name;
+      wrapI.appendChild(field);
+      f.appendChild(wrapI);
+      fields.push([inp, field]);
+    });
+    if (o.confirm) f.appendChild(el('div', 'orp-hint', o.confirm));
+    const row = el('div', 'row');
+    const ok = el('button', 'orp-btn orp-btn-solid', 'OK');
+    ok.type = 'submit';
+    const cancel = el('button', 'orp-btn orp-btn-ghost', 'Back');
+    cancel.type = 'button';
+    cancel.onclick = () => { closeForm(); setSel(i); };
+    row.appendChild(ok);
+    row.appendChild(cancel);
+    f.appendChild(row);
+    f.onsubmit = (ev) => {
+      ev.preventDefault();
+      const values = {};
+      let bad = false;
+      fields.forEach(([inp, field]) => {
+        const v = String(field.value || '').trim();
+        let invalid = v === '';
+        if (!invalid && inp.type === 'number') {
+          const n = Number(v);
+          invalid = !Number.isFinite(n) || (inp.min != null && n < inp.min) || (inp.max != null && n > inp.max);
+        }
+        field.classList.toggle('is-invalid', invalid);
+        if (invalid) bad = true;
+        values[inp.name] = v;
+      });
+      if (!bad) send(i, values);
+    };
+    buttons[i].after(f);
+    formOpen = f;
+    const first = f.querySelector('input, select');
+    if (first) { first.focus(); if (first.select) first.select(); }
+  }
+
+  function choose(i) {
+    if (!selectable(i)) return;
+    setSel(i);
+    const o = items[i];
+    if (o.inputs && o.inputs.length) { resetAsk(); openForm(i); return; }
+    if (o.confirm && asking !== i) {
+      resetAsk();
+      closeForm();
+      asking = i;
+      buttons[i].classList.add('ask');
+      const d = buttons[i].querySelector('.desc');
+      d.textContent = o.confirm + ' Click again to confirm.';
+      d.hidden = false;
+      return;
+    }
+    send(i);
+  }
+
+  function render(d) {
+    titleEl.textContent = d.title || 'Menu';
+    subEl.textContent = d.subtitle || '';
+    listEl.innerHTML = '';
+    items = d.options || [];
+    buttons = [];
+    sel = -1; asking = -1; formOpen = null;
+    let n = 0;
+    const wanted = [];
+    items.forEach((o, i) => {
+      if (o.header) {
+        const h = el('div', 'hdr orp-section', o.label);
+        listEl.appendChild(h);
+        buttons[i] = null;
+        return;
+      }
+      const b = el('button', 'opt' + (o.disabled ? ' off' : ''));
+      b.type = 'button';
+      b.setAttribute('role', 'menuitem');
+      let k = '';
+      if (!o.disabled) { n++; if (n <= 9) { k = String(n); b.dataset.n = k; } }
+      const ico = el('span', 'ico', o.iconItem ? '' : (o.icon || k));
+      if (o.iconItem) { ico.dataset.item = o.iconItem; ico.classList.add('img'); wanted.push(o.iconItem); }
+      const txt = el('span', 'txt', o.label || 'Option');
+      const desc = el('span', 'desc', o.description || '');
+      desc.hidden = !o.description;
+      txt.appendChild(desc);
+      const right = el('span', 'right', o.right || '');
+      b.append(ico, txt, right);
+      b.onclick = () => choose(i);
+      b.onmouseenter = () => { if (selectable(i) && !formOpen) setSel(i); };
+      listEl.appendChild(b);
+      buttons[i] = b;
+    });
+    loadIcons(wanted);
+    wrap.classList.add('open');
+    const first = items.findIndex((_, i) => selectable(i));
+    if (first >= 0) setSel(first);
+  }
+
   window.addEventListener('message', (e) => {
     const d = e.data || {};
-    if (d.action === 'open') {
-      titleEl.textContent = d.title || 'Target';
-      listEl.innerHTML = '';
-      (d.options || []).forEach((o) => {
-        const btn = document.createElement('button');
-        btn.className = 'opt';
-        btn.innerHTML = `<span class="icon"></span><span class="lbl"></span>`;
-        btn.querySelector('.icon').textContent = o.icon || '•';
-        btn.querySelector('.lbl').textContent = o.label || 'Interact';
-        btn.onclick = () => post('select', { index: o.index });
-        listEl.appendChild(btn);
-      });
-      wrap.style.display = 'block';
-    } else if (d.action === 'close') {
-      wrap.style.display = 'none';
-    }
+    if (d.action === 'open') { if (d.key) closeKey = keyName(d.key); render(d); }
+    else if (d.action === 'close') { wrap.classList.remove('open'); closeForm(); }
   });
 
+  function move(step) {
+    if (!items.length) return;
+    let i = sel;
+    for (let k = 0; k < items.length; k++) {
+      i = (i + step + items.length) % items.length;
+      if (selectable(i)) { setSel(i); return; }
+    }
+  }
+
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && wrap.style.display === 'block') post('close');
+    if (!wrap.classList.contains('open')) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      if (formOpen) { closeForm(); setSel(sel); return; }
+      if (asking >= 0) { resetAsk(); return; }
+      post('close');
+      return;
+    }
+    if (formOpen) return;
+    if (String(e.key || '').toLowerCase() === closeKey) { e.preventDefault(); post('close'); return; }
+    if (e.key === 'ArrowDown') { e.preventDefault(); move(1); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
+    else if (e.key === 'Enter') { e.preventDefault(); if (sel >= 0) choose(sel); }
+    else if (/^[1-9]$/.test(e.key)) {
+      const idx = buttons.findIndex((b) => b && b.dataset.n === e.key);
+      if (idx >= 0) choose(idx);
+    }
   });
 </script>
 </body>

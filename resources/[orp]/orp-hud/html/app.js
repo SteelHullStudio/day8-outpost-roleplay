@@ -133,14 +133,175 @@
     node.hidden = false;
   }
 
+  let currentHeading = null;
+  let playerPos = null;
+  let blips = [];
+  // Day8 gives blip colours as [r, g, b] from 0 to 1 (AddBlip's 0..255 are turned into that): drawn as they came, the
+  // compass dots were nearly black. 0..255 and { r, g, b } still work.
+  function blipColor(c) {
+    if (c && typeof c === 'object' && !Array.isArray(c)) c = [c.r, c.g, c.b];
+    if (!Array.isArray(c) || c.length < 3) return '';
+    const rgb = c.slice(0, 3).map(Number);
+    if (!rgb.every(Number.isFinite)) return '';
+    const k = rgb.some((v) => v > 1) ? 1 : 255;
+    return `rgb(${rgb.map((v) => Math.max(0, Math.min(255, Math.round(v * k)))).join(',')})`;
+  }
+
+  const iconCache = {};
+  const iconPending = new Set();
+
+  // In parts (orp-icons.js): an icon too big for one answer stays missing, the others still come.
+  function fetchIcons(names) {
+    if (typeof GetParentResourceName !== 'function' || !window.ORPIcons) return;
+    const missing = names.filter((n) => n && !(n in iconCache) && !iconPending.has(n));
+    if (!missing.length) return;
+    for (const n of missing) iconPending.add(n);
+    window.ORPIcons.request(null, missing, (map) => {
+      for (const n of Object.keys(map)) {
+        iconPending.delete(n);
+        iconCache[n] = map[n] || '';
+      }
+      renderBlips();
+      renderConditions();
+    }).then(() => { for (const n of missing) iconPending.delete(n); });
+  }
+
+  function pollBlips() {
+    if (typeof GetParentResourceName !== 'function') return;
+    fetch(`https://${GetParentResourceName()}/__day8_blips`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    })
+      .then((r) => r.json())
+      .then((d) => {
+        blips = Array.isArray(d && d.blips) ? d.blips : [];
+        const icons = [...new Set(blips.map((b) => b.icon).filter(Boolean))];
+        if (icons.length) fetchIcons(icons);
+        renderBlips();
+      })
+      .catch(() => {});
+  }
+
+  function renderBlips() {
+    const box = $('blips');
+    if (!box || !playerPos || currentHeading === null || !blips.length) {
+      if (box) box.innerHTML = '';
+      return;
+    }
+    const visible = [];
+    for (const b of blips) {
+      const dx = Number(b.x) - playerPos.x;
+      const dz = Number(b.z) - playerPos.z;
+      const dist = Math.hypot(dx, dz);
+      if (!Number.isFinite(dist) || dist > 900) continue;
+      const bearing = ((Math.atan2(dx, dz) * 180) / Math.PI + 360) % 360;
+      let d = bearing - currentHeading;
+      if (d > 180) d -= 360;
+      if (d < -180) d += 360;
+      if (Math.abs(d) > 68) continue;
+      visible.push({ b, d, dist });
+    }
+    visible.sort((a, b) => a.dist - b.dist);
+    const max = Math.min(visible.length, 12);
+    const out = [];
+    for (let i = 0; i < max; i++) {
+      const { b, d, dist } = visible[i];
+      const offset = (d * DEG).toFixed(1);
+      const src = b.icon ? iconCache[b.icon] : '';
+      const color = blipColor(b.color);
+      const iconHtml = src
+        ? `<img src="${src}" alt="">`
+        : `<span class="dot"${color ? ` style="background:${color}"` : ''}></span>`;
+      const distHtml = dist < 250 ? `<span class="dist">${Math.round(dist)}m</span>` : '';
+      out.push(`<span class="cblip" style="left:calc(50% + ${offset}px)">${iconHtml}${distHtml}</span>`);
+    }
+    box.innerHTML = out.join('');
+  }
+
   function location(l) {
     if (!l || typeof l !== 'object') return;
-    heading(Number(l.heading));
+    const h = Number(l.heading);
+    if (Number.isFinite(h)) {
+      currentHeading = ((h % 360) + 360) % 360;
+      heading(h);
+    }
+    const at = l.pos && l.x === undefined ? l.pos : l;
+    if (Number.isFinite(Number(at.x)) && Number.isFinite(Number(at.z))) {
+      playerPos = { x: Number(at.x), z: Number(at.z) };
+    }
+    renderBlips();
     const biome = BIOMES[l.biome] || l.biome || '';
     $('place').textContent = [l.poi, biome].filter(Boolean).join(' · ') || 'Wilderness';
     $('clock').textContent = clock(Number(l.day), Number(l.hour), Number(l.minute));
     show.compass = true;
     layout();
+  }
+
+  /* Injuries and illnesses (orp-health, orp-hygiene) and the game's own buffs that take health (client GameBuffs) */
+  let conditionList = [];
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`); }
+  function duration(s) {
+    if (!Number.isFinite(s) || s <= 0) return '';
+    const m = Math.floor(s / 60);
+    return m > 0 ? `${m}m` : `${Math.ceil(s)}s`;
+  }
+  function renderConditions() {
+    const box = $('conditions');
+    box.hidden = conditionList.length === 0;
+    box.innerHTML = conditionList.map((c) => {
+      const src = c.icon ? iconCache[c.icon] : '';
+      const icon = src ? `<img src="${src}" alt="">` : '<span class="ph"></span>';
+      const stage = c.stage ? ` ${c.stage}${c.maxStage ? '/' + c.maxStage : ''}` : '';
+      const meta = c.treated ? 'treated' : duration(Number(c.left));
+      const kind = c.kind === 'illness' ? 'illness' : 'injury';
+      const hurts = c.hurts && !c.treated ? ' hurts' : '';
+      return `<div class="condition ${kind}${c.treated ? ' treated' : ''}${hurts}">${icon}<span class="name">${esc(c.label)}${esc(stage)}</span><span class="meta">${esc(meta)}</span></div>`;
+    }).join('');
+  }
+  /* A game buff comes once, with the seconds it has left (counts): the page does the rest, and touches a line only
+     when its text changes. The timer runs only while a line counts down. */
+  let countTimer = 0;
+  function countDown() {
+    const lines = $('conditions').children;
+    conditionList.forEach((c, i) => {
+      if (!c.until) return;
+      c.left = Math.max(0, (c.until - Date.now()) / 1000);
+      const meta = lines[i] && lines[i].querySelector('.meta');
+      const text = c.treated ? 'treated' : duration(c.left);
+      if (meta && meta.textContent !== text) meta.textContent = text;
+    });
+  }
+  function conditions(list) {
+    conditionList = Array.isArray(list) ? list : (list && typeof list === 'object' ? Object.values(list) : []);
+    for (const c of conditionList) if (c.counts && Number(c.left) > 0) c.until = Date.now() + Number(c.left) * 1000;
+    const counts = conditionList.some((c) => c.until);
+    if (counts && !countTimer) countTimer = setInterval(countDown, 1000);
+    if (!counts && countTimer) { clearInterval(countTimer); countTimer = 0; }
+    fetchIcons(conditionList.map((c) => c.icon));
+    renderConditions();
+  }
+
+  /* Voice (orp-voice): how far you are heard, the radio, talking. Set only when it changed, never animated: every
+     frame the page paints costs the engine CPU. */
+  let voiceKey = 'hidden';
+  function voice(v) {
+    const shown = !!(v && v.shown);
+    const key = shown ? [v.on, v.silenced, v.range, v.metres, v.talking, v.onRadio, v.radio].join('|') : 'hidden';
+    if (key === voiceKey) return;
+    voiceKey = key;
+    const box = $('voice');
+    box.hidden = !shown;
+    if (!shown) return;
+    const metres = Number(v.metres);
+    $('voice-range').textContent = `${v.range || 'Normal'}${Number.isFinite(metres) && metres > 0 ? ` ${Math.round(metres)} m` : ''}`;
+    $('voice-radio').textContent = v.radio || '';
+    $('voice-radio').hidden = !v.radio;
+    box.classList.toggle('off', v.on === false);
+    box.classList.toggle('silenced', v.silenced === true);
+    box.classList.toggle('on-radio', v.talking === true && v.onRadio === true);
+    box.classList.toggle('talking', v.talking === true && v.onRadio !== true);
+    box.title = v.silenced ? 'Silenced' : (v.on === false ? 'Microphone off: pause menu, Voice' : '');
   }
 
   function config(m) {
@@ -151,12 +312,16 @@
 
   function onMessage(m) {
     if (!m || typeof m !== 'object') return;
+    if (m.type === 'day8:location') { location(m.location); return; }
+    if (m.type === 'day8:stats') { stats(m.stats); return; }
     switch (m.action) {
       case 'config': config(m); break;
       case 'hud': update(m); show.money = true; layout(); break;
       case 'money': delta(m.account, m.delta); setValue(m.account, m.balance); break;
       case 'stats': stats(m.stats); break;
       case 'location': location(m.location); break;
+      case 'conditions': conditions(m.list); break;
+      case 'voice': voice(m.voice); break;
       case 'show': show.hud = true; layout(); break;
       case 'hide': show.hud = false; layout(); break;
     }
@@ -168,5 +333,7 @@
   window.ORP_HUD = { onMessage };
   if (typeof GetParentResourceName === 'function') {
     fetch(`https://${GetParentResourceName()}/ready`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => {});
+    pollBlips();
+    setInterval(pollBlips, 4000);
   }
 })();

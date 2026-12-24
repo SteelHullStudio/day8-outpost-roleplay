@@ -1,8 +1,8 @@
 -- orp-fuel settings (Navezgane gas stations; edit in config.lua for other maps).
 Config = {
-    PricePerLitre = 2,       -- currency per unit of fuel (100 = full tank)
+    PricePerLitre = 2,       -- price per percent of the tank (100 = a full tank, whatever the vehicle)
     MaxDistance = 8.0,       -- vehicle must be within this radius of the pump
-    RefuelMsPerUnit = 35,    -- time per fuel unit (100 units = 3.5 s)
+    RefuelMsPerUnit = 35,    -- milliseconds per percent of the tank (a full tank = 3.5 s)
     BlipIcon = 'ui_game_symbol_gas',
     Stations = {
         { id = 'diersville_gas', name = 'Diersville Pass-N-Gas',   pos = { x = 820,   y = 62, z = 695 } },

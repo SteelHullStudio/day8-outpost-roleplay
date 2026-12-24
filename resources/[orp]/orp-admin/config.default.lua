@@ -11,4 +11,23 @@ Config = {
     AnnouncePrefix = '[ff8800]Announcement:[-] ',
     -- Ban duration when /ban gets none: 30m, 12h, 7d, 2w or permanent
     DefaultBanDuration = '7d',
+    -- ACE permission required to open the Staff Panel and handle reports/moderation
+    StaffAce = 'orp.staff',
+    -- ACE permission required for admin actions (ban, give money, set job, weather)
+    AdminAce = 'orp.admin',
+    -- ACE permission required to open and spawn items from the Creative Item Spawn Menu
+    SpawnAce = 'orp.admin',
+    -- Default keybind for the Creative Item Spawn Menu (RegisterKeyMapping; set false to disable)
+    CreativeKey = 'U',
+    -- Optional keybind for the Staff Panel (set e.g. 'F10' to enable, or false to disable)
+    StaffKey = false,
+    -- Maximum item count allowed in a single spawn request
+    MaxSpawnCount = 10000,
+    -- Milliseconds to wait for client AddLocalItem acknowledgement before falling back to GiveItem
+    DeliveryFallbackMs = 3500,
+    -- Number of items shown per page in the Creative Menu grid
+    PageSize = 72,
+    -- Weather presets shown in Quick Tools when d8-weather is running. d8-weather knows: clear, rain, storm, snow,
+    -- blizzard, fog, sandstorm, acid, hail, ashfall, aurora, rainbow
+    WeatherPresets = { 'clear', 'rain', 'storm', 'fog', 'snow', 'blizzard', 'sandstorm' },
 }

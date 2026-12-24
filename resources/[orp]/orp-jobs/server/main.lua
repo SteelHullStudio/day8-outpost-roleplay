@@ -2,10 +2,22 @@ local core = exports['orp-core']
 local routes = {}
 local zones = {}
 local lockerUsed = {}
+local handingIn = {}    -- [character id] = the route whose crates the game is taking now
 
 local D = Config.Deliveries
+-- An older config.default.lua named the work truck vehicle4x4TruckPlaceable, which is no item of this game version, so
+-- no truck appeared: a config.lua that still has exactly that name gets the right one.
+if type(D.Truck) == 'table' and D.Truck.item == 'vehicle4x4TruckPlaceable' then
+    D.Truck.item = 'vehicleTruck4x4Placeable'
+    print("Deliveries.Truck.item 'vehicle4x4TruckPlaceable' is no item of this game; using 'vehicleTruck4x4Placeable'. Set it in config.lua.")
+end
 local function reply(s, t) if type(s) == 'number' and s > 0 then SendChatMessage(s, t) end end
 local function cur(n) return '$' .. tostring(math.floor(n)) end
+local function waitText(sec)
+    sec = math.max(1, math.ceil(sec))
+    if sec < 60 then return sec .. ' s' end
+    return math.ceil(sec / 60) .. ' min'
+end
 
 local function charId(player)
     if type(player) == 'string' then return (player:match('^%d+$') or player:match('^%d+#%d+$')) and player or nil end
@@ -88,9 +100,13 @@ end
 local function startDelivery(player, destId)
     local id = charId(player)
     if not id or not hasJob(id, D.Job) then return false, 'only for truckers (/jobs)' end
-    if routes[id] then return false, 'you already have a route (/route)' end
+    local old = routes[id]
+    if old and not handingIn[id] and os.time() - (old.startedAt or 0) > (old.limit or 0) then routes[id] = nil; old = nil end
+    if old then return false, 'you already have a route (/route)' end
     local last = GetPlayerData(id, 'lastRoute')
-    if last and os.time() - last < D.CooldownMinutes * 60 then return false, 'wait a moment before the next route' end
+    if last and os.time() - last < D.CooldownMinutes * 60 then
+        return false, 'the next route is ready in ' .. waitText(D.CooldownMinutes * 60 - (os.time() - last))
+    end
     if not destId then
         local pick = D.Destinations[math.random(#D.Destinations)]
         destId = pick.id
@@ -134,7 +150,9 @@ local function takeFromLocker(player, lockerId, index)
     local s = l.items[tonumber(index)]
     if not s then return false, 'no such item (/locker)' end
     local k = lockerId .. id
-    if lockerUsed[k] and os.time() - lockerUsed[k] < Config.LockerCooldownMinutes * 60 then return false, 'wait a few minutes' end
+    if lockerUsed[k] and os.time() - lockerUsed[k] < Config.LockerCooldownMinutes * 60 then
+        return false, 'the locker is yours again in ' .. waitText(Config.LockerCooldownMinutes * 60 - (os.time() - lockerUsed[k]))
+    end
     local src = sourceOf(id)
     if not src then return false, 'must be online' end
     local ok, err = core:RemoveSocietyMoney(l.job, s.cost, 'locker ' .. s.item)
@@ -169,32 +187,38 @@ end
 local refreshPoints
 
 local function doStart(source)
-    if not zoneOf(source, 'depot') then return reply(source, ('Routes start at the %s, %s.'):format(D.Depot.label, bearingText(source, D.Depot.shape))) end
+    if not zoneOf(source, 'depot') then return notify(source, ('Routes start at the %s, %s.'):format(D.Depot.label, bearingText(source, D.Depot.shape)), 'error') end
     local ok, r = startDelivery(source)
-    if not ok then return reply(source, 'No route: ' .. tostring(r)) end
-    reply(source, ('[ffd200]Route:[-] %d cargo crates to %s, %d m. Pay %s. Time limit %d min. /route'):format(
-        D.CargoCount, r.label, r.distance, cur(r.pay), math.floor(r.limit / 60)))
     refreshPoints()
+    if not ok then return notify(source, 'No route: ' .. tostring(r), 'error') end
+    notify(source, ('Route: %d cargo crates to %s, %d m. Pay %s. Time limit %d min. /route'):format(
+        D.CargoCount, r.label, r.distance, cur(r.pay), math.floor(r.limit / 60)), 'success')
 end
 
 RegisterCommand('startdelivery', doStart, { help = 'Starts a delivery (truckers, at the depot)' })
 
 RegisterCommand('route', function(source)
     local r = routes[charId(source)]
-    if not r then return reply(source, 'No route. /startdelivery at the depot.') end
+    if not r then return notify(source, 'No route. /startdelivery at the depot.', 'error') end
     local dest = find(D.Destinations, r.dest)
     local left = r.startedAt + r.limit - os.time()
-    reply(source, ('%s: %s, %d min left, pay %s.'):format(r.label, bearingText(source, dest.shape), math.max(0, math.floor(left / 60)), cur(r.pay)))
+    if left <= 0 then return notify(source, ('Too late for %s. /canceldelivery, or start a new route at the depot.'):format(r.label), 'error') end
+    notify(source, ('%s: %s, %d min left, pay %s.'):format(r.label, bearingText(source, dest.shape), math.max(0, math.floor(left / 60)), cur(r.pay)))
 end, { help = 'Where your delivery goes' })
 
+-- One hand-in at a time: a second press while the game takes the crates must not pay the route twice.
 local function doDeliver(source)
     local id = charId(source)
     local r = id and routes[id]
-    if not r then return reply(source, 'No route. /startdelivery at the depot.') end
+    if not r then return notify(source, 'No route. /startdelivery at the depot.', 'error') end
     local here = zoneOf(source, 'dest')
-    if not here or here.id ~= r.dest then return reply(source, ('This is not %s (%s).'):format(r.label, bearingText(source, find(D.Destinations, r.dest).shape))) end
+    if not here or here.id ~= r.dest then return notify(source, ('This is not %s (%s).'):format(r.label, bearingText(source, find(D.Destinations, r.dest).shape)), 'error') end
+    if handingIn[id] then return end
+    handingIn[id] = r
     TakeItem(source, D.CargoItem, D.CargoCount, function(taken, why)
-        if not taken then return reply(source, ('Bring all %d cargo crates (%s).'):format(D.CargoCount, tostring(why))) end
+        handingIn[id] = nil
+        if routes[id] ~= r then return end
+        if not taken then return notify(source, ('Bring all %d cargo crates (%s).'):format(D.CargoCount, tostring(why)), 'error') end
         routes[id] = nil
         refreshPoints()
         local ok, res = settle(id, r)
@@ -206,16 +230,24 @@ RegisterCommand('deliver', doDeliver, { help = 'Hands in the cargo at the destin
 
 RegisterCommand('canceldelivery', function(source)
     local id = charId(source)
-    if not routes[id] then return reply(source, 'No route.') end
+    if not id or not routes[id] then return notify(source, 'No route.', 'error') end
+    if handingIn[id] then return notify(source, 'The crates are being handed in.', 'error') end
     routes[id] = nil
     refreshPoints()
-    reply(source, 'Route cancelled. The crates are worthless now.')
+    notify(source, 'Route cancelled. The crates are worthless now.')
 end, { help = 'Cancels your delivery' })
 
 local function doLocker(source, args)
     local l = zoneOf(source, 'locker')
-    if not l then return reply(source, 'Not at a job locker.') end
+    if not l then return notify(source, 'Not at a job locker.', 'error') end
     if not args[1] then
+        local items = {}
+        for i, it in ipairs(l.items) do
+            items[#items + 1] = { item = it.item, label = it.item, right = cur(it.cost), description = ('x%d, paid by the job account'):format(it.count),
+                command = 'locker ' .. i }
+        end
+        local ok, r = pcall(function() return exports['orp-target']:OpenMenu(source, { title = l.label, subtitle = l.job .. ' on duty', items = items }) end)
+        if ok and r == true then return end
         reply(source, ('[ffd200]%s[-] (%s on duty, paid by the job account): /locker <number>'):format(l.label, l.job))
         for i, s in ipairs(l.items) do reply(source, ('%d. %s x%d, %s'):format(i, s.item, s.count, cur(s.cost))) end
         return
@@ -270,11 +302,18 @@ AddEventHandler('zoneEnter', function(player, zone)
     end
 end)
 
-AddEventHandler('playerDropped', function(player)
-    local id = charId(player.source)
-    if id and routes[id] then routes[id] = nil SetTimeout(100, refreshPoints) end
-    if id then removeTruck(id) end
-end)
+-- The end of a shift: a trucker who leaves the server or switches to another character loses the route, and the
+-- work truck goes (once whoever sits in it has stepped out).
+local function endShift(id)
+    if not id then return end
+    if routes[id] then routes[id] = nil SetTimeout(100, refreshPoints) end
+    removeTruck(id)
+end
+
+AddEventHandler('playerDropped', function(player) endShift(charId(player.source)) end)
+
+-- orp-core: a character leaves the world, also when the player switches to another of their characters
+AddEventHandler('orp:playerUnloaded', function(_, id) endShift(id) end)
 
 AddEventHandler('orp:jobChanged', function(player)
     local id = charId(player)
@@ -292,8 +331,38 @@ AddEventHandler('orp:characterDeleted', function(id)
     DeletePlayerData(id, 'lastRoute')
 end)
 
-AddEventHandler('onResourceStart', function(name)
+-- Running routes, work trucks and locker cooldowns only live in memory. They are put on disk when this resource
+-- stops and taken back after an ensure, so a trucker keeps the route he carries the cargo for and his truck is not
+-- left behind in the world. After a server start they are thrown away.
+AddEventHandler('onResourceStop', function(name)
     if name ~= GetCurrentResourceName() then return end
+    local drop = {}
+    for eid in pairs(dropTruck) do drop[tostring(eid)] = true end   -- string keys: a sparse number-keyed table is no JSON
+    SetResourceKvp('live', { routes = routes, trucks = trucks, dropTruck = drop, lockerUsed = lockerUsed })
+end)
+
+local function restore(live)
+    if type(live) ~= 'table' then return end
+    for id, r in pairs(live.routes or {}) do
+        if type(r) == 'table' and sourceOf(id) then routes[id] = r end
+    end
+    for eid in pairs(live.dropTruck or {}) do
+        if tonumber(eid) then dropTruck[tonumber(eid)] = true end
+    end
+    for id, eid in pairs(live.trucks or {}) do
+        trucks[id] = tonumber(eid)
+        if not trucks[id] or not sourceOf(id) or not hasJob(id, D.Job) then removeTruck(id) end
+    end
+    for k, t in pairs(live.lockerUsed or {}) do
+        if tonumber(t) and os.time() - t < Config.LockerCooldownMinutes * 60 then lockerUsed[k] = tonumber(t) end
+    end
+end
+
+AddEventHandler('onResourceStart', function(name, restarted)
+    if name ~= GetCurrentResourceName() then return end
+    local live = GetResourceKvp('live')
+    DeleteResourceKvp('live')
+    if restarted then restore(live) end
     local function add(zid, kind, def) AddZone(zid, def.shape) zones[zid] = { kind = kind, def = def } end
     add('jobs_' .. D.Depot.id, 'depot', D.Depot)
     for _, d in ipairs(D.Destinations) do add('jobs_' .. d.id, 'dest', d) end

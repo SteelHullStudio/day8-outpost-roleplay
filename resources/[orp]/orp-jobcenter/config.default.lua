@@ -16,6 +16,8 @@ Config = {
         { job = 'taxi',     grade = 0, description = 'Drive people around town. Paid per paycheck, tips are yours.' },
         { job = 'mechanic', grade = 0, description = 'Repair and tow vehicles for the garage.' },
         { job = 'trucker',    grade = 0, description = 'Load cargo at the depot and deliver it across the map. Paid per delivery.' },
+        { job = 'railways',   grade = 0, description = 'Operate diesel locomotives, haul rail freight between stations, and manage rail traffic.' },
+        { job = 'electrician', grade = 0, description = 'Maintain the city power grid, craft electrical equipment, connect properties, and repair outages.' },
         { job = 'lumberjack', grade = 0, description = 'Chop wood and sell it at the lumber yard (sawmill).' },
         { job = 'miner',      grade = 0, description = 'Mine ore and sell it at the mine or the quarry.' },
         { job = 'farmer',     grade = 0, description = 'Grow crops and sell them at the farmers market.' },

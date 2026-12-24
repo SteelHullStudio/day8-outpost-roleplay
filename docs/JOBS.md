@@ -10,8 +10,11 @@ Work for the public jobs anyone can take at the job centre:
 |---|---|---|
 | `/startdelivery` | the depot | `CargoCount` (3) cargo crates drop at your feet and you get a destination |
 | `/route` | anywhere | destination, distance and direction, time left, pay |
-| `/deliver` | the destination | hands in all crates (the game takes them from your bag) and pays you |
+| `/deliver` | the destination | hands in all crates (the game takes them from your bag) and pays you, once |
 | `/canceldelivery` | anywhere | ends the route; the crates are worthless then |
+
+Press E at the depot and the destination for the same; every result shows as a notification. A route past its time
+limit makes way for a new one at the depot. Between two routes the depot says how long to wait.
 
 Pay is `BasePay + PayPerKm` x the distance in km (straight line from the depot), into the bank. The
 haulage job's account gets `SocietyPercent` (10%) on top for the owner. A delivery faster than
@@ -29,7 +32,7 @@ market): `/prices`, `/sell <item> <count|all>`, fixed prices into the bank, 5000
 
 ## Job lockers
 `/locker` at a locker lists it; `/locker <number>` takes the supplies (members of the job on duty,
-paid by the job account, once per `LockerCooldownMinutes`). Navezgane: the garage at the auto
+paid by the job account, once per `LockerCooldownMinutes`; it says how long until the next time). Navezgane: the garage at the auto
 mechanic (repair kits, gas cans) for mechanics.
 
 ## Content
@@ -37,10 +40,11 @@ mechanic (repair kits, gas cans) for mechanics.
 
 
 ## Work truck (Day8Core 0.7.46+)
-At `/startdelivery` a work truck (`Truck.item`, a 4x4 truck) appears next to the trucker when they have none yet:
+At `/startdelivery` a work truck (`Truck.item`, the game's 4x4 truck `vehicleTruck4x4Placeable`) appears next to the trucker when they have none yet:
 theirs, with a `JOB` plate and a full tank. It stays for the next routes, so the trucker can drive back to the
-depot, and it goes when they leave the server or stop being a trucker (after they step out). `Truck = nil` turns
-it off.
+depot. It goes when they leave the server or switch to another character (both also end the route), or stop being a
+trucker; a truck with someone in it goes once they step out. `Truck = nil` turns it off. A `config.lua` that still has
+the old name `vehicle4x4TruckPlaceable` (no item of this game) gets `vehicleTruck4x4Placeable`, with a line in the log.
 
 ## For resource developers
 `GetRoute(destination)` (distance, pay, minimum and limit seconds), `StartDelivery(player, destination?)`,
@@ -51,3 +55,5 @@ category `jobs`.
 
 ## Database
 `sql/orp-jobs.sql`: `orp_jobs_deliveries` (and `orp_jobs_sales`, unused since the buyers moved to orp-trader). See CONTRIBUTING.md, "Database".
+
+Tests: `luajit resources/[orp]/orp-jobs/tests/stub_run.lua resources/[orp]/orp-jobs`.

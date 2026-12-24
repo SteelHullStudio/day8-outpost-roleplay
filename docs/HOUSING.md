@@ -11,7 +11,7 @@ protected areas (day8-core#44).
 | `/properties` | anywhere | every property: free or taken, rent, price, distance |
 | `/rent` | on the property | pays the first period; rooms get a number |
 | `/buyproperty` | on a house | paid from the bank |
-| `/myproperties` | anywhere | your homes, rent paid until, missed payments |
+| `/myproperties` | anywhere | your homes, rent paid until, unpaid periods |
 | `/moveout <property>` | anywhere | ends a rent |
 | `/sellproperty <property>` | anywhere | sells a bought house to the city for `SellBackPercent` (70%) |
 | `/givekey <id> <property>`, `/takekey <id or SteamID64> <property>` | anywhere | houses only |
@@ -23,8 +23,12 @@ Admins (`orp.admin`): `/evict <id or SteamID64> <property>`.
 ## Rent
 Rent is charged every `RentPeriodHours` (24 real hours) from the bank, also while the tenant is
 offline (checked every 5 minutes, so nothing is lost over a restart). A missed payment counts as
-arrears and the tenant is told; after more than `MaxArrears` (3) misses the tenant is evicted. A
-payment that goes through resets the count.
+arrears and the tenant is told; after more than `MaxArrears` (3) unpaid periods the tenant is evicted.
+Missed rent stays owed: the next collection takes it as well, as far as the bank allows, and only what is paid comes
+off the count (skipping three periods and paying the fourth no longer makes the three free).
+
+Results (rented, bought, moved out, sold, keys given or taken, rent paid or missed, evicted) show as notifications,
+also to the other player; lists (`/properties`, `/myproperties`) stay in the chat.
 
 ## Properties (Navezgane)
 - **South-west town** (bank, job centre, courthouse): six houses for rent or sale, rent 180 to 220,
@@ -59,3 +63,5 @@ arrears) and keys. `orp:characterDeleted` moves a deleted character out and take
 
 ## Database
 `sql/orp-housing.sql`: `orp_housing_residents`, `orp_housing_keys`. See CONTRIBUTING.md, "Database".
+
+Tests: `luajit resources/[orp]/orp-housing/tests/stub_run.lua resources/[orp]/orp-housing`.

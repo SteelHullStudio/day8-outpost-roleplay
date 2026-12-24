@@ -1,0 +1,32 @@
+.orp-weather { position: fixed; inset: 0; pointer-events: none; font-family: var(--orp-font); color: var(--orp-text); }
+.orp-weather [hidden] { display: none !important; }
+
+/* A second line under the ORP compass (orp-hud: top 1.6vh, 2.45rem window, 0.35rem gap, 1.8rem info line) */
+.wx {
+  position: absolute; top: calc(1.6vh + 4.6rem + 0.35rem + var(--y, 0vh)); left: calc(50% + var(--x, 0vh)); transform: translateX(-50%);
+  display: flex; flex-direction: column; align-items: center; gap: 0.35rem;
+  animation: orp-fade 0.3s var(--orp-ease);
+}
+.wx.top { top: calc(1.6vh + var(--y, 0vh)); }
+
+.wx-line, .wx-alert {
+  display: flex; align-items: center; gap: 0.5rem;
+  padding: 0.28rem 0.7rem; font-size: max(12px, 0.78rem); font-weight: 600; white-space: nowrap;
+  background: rgba(10, 11, 13, 0.7); border: 1px solid var(--orp-line); border-radius: 999px;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+}
+.wx-sep { width: 3px; height: 3px; border-radius: 50%; background: var(--orp-faint); flex: none; }
+.wx-icon { display: flex; width: 1rem; height: 1rem; margin-right: -0.15rem; color: var(--c, var(--orp-muted)); }
+.wx-icon svg { width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.wx-temp, .wx-wind { font-variant-numeric: tabular-nums; color: var(--orp-muted); }
+.wx-temp.cold { color: #7fb2e5; }
+.wx-temp.hot { color: #f0a35a; }
+.wx-shelter { font-size: max(12px, 0.66rem); font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--orp-faint); }
+.wx-shelter.on { color: var(--orp-ok); }
+
+.wx-alert {
+  font-size: max(12px, 0.72rem); font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+  background: rgba(198, 43, 47, 0.22); border-color: rgba(226, 57, 61, 0.45); color: #ffb3b3;
+}
+.wx-alert i { width: 0.45rem; height: 0.45rem; border-radius: 50%; background: var(--orp-accent-2); animation: wx-pulse 1.1s steps(4) infinite; }   /* about 7 steps a second: a smooth pulse repainted the screen 60 times a second */
+@keyframes wx-pulse { 50% { opacity: 0.3; } }

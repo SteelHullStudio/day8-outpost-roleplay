@@ -2,7 +2,7 @@
   const $ = (id) => document.getElementById(id);
   const cfg = { enabled: false, maxLines: 80, fade: 12, maxLength: 250, history: 30 };
   const history = [];
-  let cursor = -1, fadeTimer = null, open = false;
+  let cursor = -1, fadeTimer = null, open = false, held = false;
 
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const colours = (s) => esc(s).replace(/\[([0-9a-fA-F]{6})\](.*?)(\[-\]|$)/g, '<span style="color:#$1">$2</span>');
@@ -16,7 +16,7 @@
     const chat = $('chat');
     chat.classList.remove('faded');
     clearTimeout(fadeTimer);
-    if (cfg.fade > 0 && !open) fadeTimer = setTimeout(() => chat.classList.add('faded'), cfg.fade * 1000);
+    if (cfg.fade > 0 && !open && !held) fadeTimer = setTimeout(() => chat.classList.add('faded'), cfg.fade * 1000);
   }
 
   function line(m) {
@@ -83,6 +83,7 @@
         break;
       case 'line': line(m); break;
       case 'open': if (cfg.enabled) show(); break;
+      case 'hold': held = !!m.on; wake(); break;   // lines stay visible (a showcase, a cutscene)
     }
   }
 

@@ -7,12 +7,12 @@ never leaves money between cash and bank.
 | Command | Where | What |
 |---|---|---|
 | `/deposit <amount\|all>` | bank or ATM | cash to the bank |
-| `/withdraw <amount\|all>` | bank or ATM | bank to cash (ATM: at most `AtmMaxWithdraw` at a time) |
-| `/transfer <player id> <amount>` | bank | bank money to another player |
-| `/statement` | bank | your last 8 transactions |
+| `/withdraw <amount\|all>` | bank or ATM | bank to cash (ATM: at most `AtmMaxWithdraw` at a time; `all` takes that much there) |
+| `/transfer <player id> <amount>` | bank | bank money to another player; both are told, by name |
+| `/statement` | bank | your last 20 transactions: who a transfer went to or came from, and the fee |
 
-Walking into a bank or an ATM zone shows what you can do there. Outside one, the commands tell you
-the nearest location and its distance.
+Press E at a bank or ATM for the same as a menu. Every result shows as a notification. Outside a bank or ATM, the
+commands tell you the nearest one and its distance. Where a bank and an ATM zone overlap, the bank counts (no limit).
 
 ## Locations (Navezgane)
 - **Navezgane Bank**: the `bank_02` building at (-1629, 81, 1810), 25 x 25 blocks with its basement.
@@ -32,3 +32,5 @@ Exports without a location check (for phones, NUI and ATMs later): `Deposit(play
 
 ## Database
 `sql/orp-bank.sql`: `orp_bank_transactions` (the statement). See CONTRIBUTING.md, "Database".
+
+Tests: `luajit resources/[orp]/orp-bank/tests/stub_run.lua resources/[orp]/orp-bank`.

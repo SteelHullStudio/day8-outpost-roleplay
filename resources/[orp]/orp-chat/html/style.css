@@ -4,7 +4,7 @@ body { pointer-events: none; }
 
 .feed {
   max-height: 30vh; display: flex; flex-direction: column; gap: 0.12rem; padding: 0.3rem 0.2rem;
-  font-size: 0.86rem; line-height: 1.4; overflow-y: auto;
+  font-size: max(12px, 0.86rem); line-height: 1.4; overflow-y: auto;
   -webkit-mask-image: linear-gradient(transparent, #000 1.4rem); mask-image: linear-gradient(transparent, #000 1.4rem);
   transition: opacity 0.6s var(--orp-ease);
 }

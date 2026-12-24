@@ -6,6 +6,7 @@ Config = {
         ambulance = { max = 5000 },
         mechanic  = { max = 10000 },
         taxi      = { max = 1000 },
+        electrician = { max = 15000 },
     },
     -- Part of each paid invoice that goes to the employee who sent it, in percent (0 = all to the job)
     CommissionPercent = 10,

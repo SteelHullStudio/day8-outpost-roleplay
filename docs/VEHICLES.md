@@ -18,6 +18,7 @@ vehicle is bound to its papers and gets car keys.
 
 Police on duty: `/runplate <plate>` shows the model and the registered owner.
 Admins (`orp.admin`): `/givevehicle <id> <model>` gives and registers a vehicle.
+Results (bought, sold, papers handed over, gas cans) show as notifications; lists stay in the chat.
 
 ## Locations (Navezgane)
 - **Navezgane Motors:** `carlot_02` at (913, 61, -1812), south, near Trader Bob.
@@ -30,7 +31,8 @@ sales, or nil), `MaxVehicles` (5), `PlatePrefix` ('NAV': plates like NAV-0042), 
 
 ## Keys and locks (Day8Core 0.7.45+)
 When a bought vehicle is placed, it gets its owner and plate, and it is locked. The owner and anyone
-with a key can still drive it; anyone else can't get in.
+with a key can still drive it; anyone else can't get in. A vehicle that was picked up and placed again gets its
+plate, owner, lock and keys back.
 
 | Command | Where | What |
 |---|---|---|
@@ -38,7 +40,11 @@ with a key can still drive it; anyone else can't get in.
 | `/givekeys <id>` | next to your vehicle | gives that player a key |
 | `/takekeys <id>` | next to your vehicle | takes the key back |
 
-Keys go with a sale or a transfer. Settings: `LockOnPlace` (true), `KeyRange` (6 m).
+A transfer of the papers gives new keys: the seller and the seller's key holders can no longer use the vehicle or
+pick it up. Settings: `LockOnPlace` (true), `KeyRange` (6 m).
+
+The game knows players, not characters: the vehicle's owner and key holders are Steam accounts. So every character of
+the owner's account may use it, and a character on slot 2 or higher owns and holds keys like one on slot 1.
 
 ## Map
 The dealer and the gas stations are on the map and the compass (Day8Core 0.7.44+, `Blips`).
@@ -66,9 +72,12 @@ cannot carry functions), `RegisterVehicle(player, model, price)`, `TransferVehic
 `orp:log` category `vehicles`.
 
 ## How it stores data
-Player data `vehicles` (plate, model, label, price, time, later the entity id); resource values
-`plateCounter` and `plate:<plate>` (owner and model, for `/runplate`). `orp:characterDeleted` frees a
-player's plates.
+Player data `vehicles` (plate, model, label, price, time, the entity id, garage or impound); resource values
+`plateCounter`, `plate:<plate>` (owner and model, for `/runplate`), `keys:<plate>` and `impound:<plate>`. The
+counter wraps at 10000; a plate that is still registered or impounded is skipped, so no two vehicles share one.
+`orp:characterDeleted` frees a player's plates and keys.
+
+Tests: `luajit resources/[orp]/orp-vehicles/tests/stub_run.lua resources/[orp]/orp-vehicles`.
 
 ## Database
 `sql/orp-vehicles.sql`: `orp_vehicles` (with room for the entity id and the garage blob). See

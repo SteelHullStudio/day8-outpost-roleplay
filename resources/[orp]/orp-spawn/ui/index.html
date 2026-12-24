@@ -3,52 +3,49 @@
 <head>
 <meta charset="utf-8">
 <title>Select Spawn</title>
+<link rel="stylesheet" href="orp.css">
+<script src="orp-rig.js" defer></script>
 <style>
-  :root {
-    --bg: rgba(10, 11, 13, 0.88);
-    --panel-2: #1b1e23;
-    --panel-3: #23272d;
-    --line: rgba(255,255,255,0.08);
-    --line-strong: rgba(255,255,255,0.16);
-    --text: #eceef1;
-    --muted: #9aa1ab;
-    --faint: #646b75;
-    --accent: #c62b2f;
-    --accent-soft: rgba(198, 43, 47, 0.16);
-  }
-  * { box-sizing: border-box; margin: 0; padding: 0; font-family: "Inter", "Segoe UI", system-ui, sans-serif; }
-  html, body { width: 100%; height: 100%; background: transparent; overflow: hidden; user-select: none; color: var(--text); }
   #wrap {
-    display: none; position: fixed; inset: 0;
-    background: linear-gradient(90deg, rgba(6,7,9,0.78) 0%, rgba(6,7,9,0.25) 55%, transparent 100%);
-    padding: 48px; align-items: center;
+    display: none; position: fixed; inset: 0; padding: 4rem 5rem; align-items: center;
+    background: linear-gradient(90deg, rgba(4, 6, 7, 0.82) 0%, rgba(4, 6, 7, 0.3) 55%, transparent 100%);
   }
-  .card {
-    width: 360px; background: var(--bg); border: 1px solid var(--line);
-    border-radius: 12px; padding: 22px; backdrop-filter: blur(14px);
-    box-shadow: 0 20px 50px rgba(0,0,0,0.55);
-    display: flex; flex-direction: column; gap: 12px;
-  }
-  .eyebrow { font-size: 11px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--faint); }
-  h1 { font-size: 22px; font-weight: 650; }
-  .list { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+  .card { width: 34rem; display: flex; flex-direction: column; }
+  .card .body { padding: 1.4rem 1.4rem 1.2rem; }
+  .card h1 { margin: 0.35rem 0 0.2rem; font: 700 2.6rem/1 var(--orp-font); }
+  .card .sub { font: 500 0.8rem var(--orp-mono); color: var(--orp-faint); }
+  .list { display: flex; flex-direction: column; margin-top: 1.2rem; border-top: 1px solid var(--orp-line); counter-reset: loc; }
   .loc {
-    border: 1px solid var(--line); background: var(--panel-2); border-radius: 9px;
-    padding: 12px 14px; text-align: left; color: var(--text); cursor: pointer;
-    transition: border-color 0.15s, background 0.15s;
+    position: relative; display: grid; grid-template-columns: 2.2rem 1fr auto; align-items: center; gap: 0.4rem;
+    width: 100%; min-height: 3.6rem; padding: 0.5rem 1rem 0.5rem 0.9rem; text-align: left; cursor: pointer;
+    color: var(--orp-text); background: transparent; border: 0; border-bottom: 1px dashed var(--orp-line); border-left: 2px solid transparent;
+    font: inherit; counter-increment: loc;
   }
-  .loc:hover { border-color: var(--accent); background: var(--accent-soft); }
-  .loc .n { font-size: 14px; font-weight: 600; }
-  .loc .s { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .loc::before { content: counter(loc, decimal-leading-zero); font: 500 0.72rem var(--orp-mono); color: var(--orp-dim); }
+  .loc::after { content: "→"; font: 600 1rem var(--orp-mono); color: var(--orp-dim); transition: transform 0.15s, color 0.15s; }
+  .loc:hover, .loc:focus-visible { outline: none; border-left-color: var(--orp-accent); background: linear-gradient(90deg, var(--orp-accent-soft), transparent); }
+  .loc:hover::before, .loc:focus-visible::before { color: var(--orp-accent); }
+  .loc:hover::after, .loc:focus-visible::after { color: var(--orp-text); transform: translateX(0.25rem); }
+  .loc::before { grid-column: 1; grid-row: 1 / span 2; }
+  .loc::after { grid-column: 3; grid-row: 1 / span 2; }
+  .loc .n, .loc .s { grid-column: 2; }
+  .loc .n { font-size: 1.35rem; font-weight: 700; line-height: 1.1; }
+  .loc .s { margin-top: 0.2rem; font: 500 0.74rem var(--orp-mono); color: var(--orp-faint); }
+  .foot { display: flex; gap: 1.2rem; padding: 0.7rem 1.4rem; border-top: 1px solid var(--orp-line); font: 500 0.7rem var(--orp-mono); color: var(--orp-dim); }
 </style>
 </head>
 <body>
 <div id="wrap">
-  <div class="card">
-    <div class="eyebrow">Outpost Roleplay</div>
-    <h1>Choose Spawn</h1>
-    <div class="list" id="list"></div>
-  </div>
+  <main class="orp-panel card">
+    <div class="orp-head">deploy</div>
+    <div class="body">
+      <div class="orp-eyebrow">Outpost Roleplay · choose a drop point</div>
+      <h1>Where do you wake up?</h1>
+      <div class="sub">the last one keeps you where you logged off</div>
+      <div class="list" id="list"></div>
+    </div>
+    <div class="foot"><span><span class="orp-kbd">CLICK</span> deploy</span><span style="flex:1"></span><span>uplink ok <span class="orp-cursor"></span></span></div>
+  </main>
 </div>
 <script>
   const wrap = document.getElementById('wrap');

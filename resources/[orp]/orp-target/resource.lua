@@ -1,10 +1,11 @@
 name 'orp-target'
-version '0.1.0'
+version '0.3.6'
 author 'Steel Hull Studio'
-description 'qb-target / ox_target style interaction on a key using Day8 GetAimTarget() — zero cost while idle'
+description 'Look-at interaction on a key (Day8 GetAimTarget, zero cost while idle) and the shared ORP context menu other resources open from the server'
 game_version '3.5'
 
 config 'config.lua'
 ui_page 'ui/index.html'
 client_scripts { 'client/*.lua' }
-files { 'ui/*' }
+server_scripts { 'server/*.lua' }
+files { 'ui/*', 'ui/fonts/*' }

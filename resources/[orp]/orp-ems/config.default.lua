@@ -42,4 +42,12 @@ Config = {
     BleedOutSeconds = 120,
     MaxDownedSeconds = 600,
     ReviveFee = 100,
+
+    -- The cause on the downed screen and in the death notice: the killer, else the last hit (orp-health names its
+    -- own conditions), else the first of these game buffs the player has (Lua patterns on the buff name).
+    DeathCauseBuffs = {
+        '^buffStatusHungry03$', '^buffStatusThirsty03$', '^buffIsOnFire$', '^buffRadiation', '^buffElementFreezing$',
+        '^buffElementSweltering$', '^buffDrowning', '^buffInjuryBleeding$', '^buffInternalBleeding$', '^buffInfection0',
+        '^buffDysentery01',
+    },
 }

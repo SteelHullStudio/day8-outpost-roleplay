@@ -18,8 +18,18 @@ AddEventHandler('onResourceStop', function(name)
     end
 end)
 
+local lastAsk, lastSnap = {}, {}
+AddEventHandler('playerDropped', function(player) if player and player.source then lastAsk[player.source], lastSnap[player.source] = nil, nil end end)
+
 RegisterNetEvent('orp-scoreboard:request', function()
     local source = source
+    local now = GetGameTimer()
+    -- asked again within a second: the last list again, so the board still opens
+    if lastAsk[source] and now - lastAsk[source] < 1000 then
+        if lastSnap[source] then TriggerClientEvent('orp-scoreboard:snapshot', source, lastSnap[source]) end
+        return
+    end
+    lastAsk[source] = now
     local all = GetPlayers()
     local police = #(core:GetPlayersOnDuty('police') or {})
     local ems = #(core:GetPlayersOnDuty('ambulance') or {})
@@ -41,11 +51,13 @@ RegisterNetEvent('orp-scoreboard:request', function()
         end
     end
 
-    TriggerClientEvent('orp-scoreboard:snapshot', source, {
+    local snap = {
         hostname = GetConvar('sv_hostname', 'Day8 Server'),
         total = #all,
         maxPlayers = GetConvarInt('sv_maxclients', 64),
         duty = { police = police, ems = ems, mechanic = mech },
         players = rows,
-    })
+    }
+    lastSnap[source] = snap
+    TriggerClientEvent('orp-scoreboard:snapshot', source, snap)
 end)

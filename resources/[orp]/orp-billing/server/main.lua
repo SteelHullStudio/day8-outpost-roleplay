@@ -1,6 +1,24 @@
 local core = exports['orp-core']
 
 local function reply(s, t) if type(s) == 'number' and s > 0 then SendChatMessage(s, t) end end
+
+-- Day8's Notify refuses a text over 200 characters with an error, which stops whatever sent it. fit() keeps the
+-- fixed parts of a notice whole and shortens only what a player typed; notify() cuts whatever is still too long.
+local NOTICE_MAX = 200
+local function fit(head, typed, tail)
+    head, typed, tail = tostring(head or ''), tostring(typed or ''), tostring(tail or '')
+    local room = NOTICE_MAX - #head - #tail
+    if #typed > room then typed = room > 3 and (typed:sub(1, room - 3) .. '...') or '' end
+    return head .. typed .. tail
+end
+
+local function notify(s, t, kind)
+    if type(s) ~= 'number' or s <= 0 then return end
+    t = tostring(t)
+    if #t > NOTICE_MAX then t = t:sub(1, NOTICE_MAX - 3) .. '...' end
+    local n = rawget(_G, 'Notify')
+    if n then n(s, t, { type = kind or 'info' }) else SendChatMessage(s, t) end
+end
 local function cur(n) return '$' .. tostring(math.floor(n)) end
 
 local function charId(player)
@@ -89,8 +107,8 @@ local function payOne(id, billId)
         if not sok then log(('invoice #%d: job %s has no society account, %s left the economy'):format(billId, bill.job, cur(toJob))) end
     end
     log(('%s paid invoice #%d %s to %s'):format(nameOf(id), billId, cur(bill.amount), bill.job))
-    reply(sourceOf(bill.from), ('%s paid invoice #%d (%s)%s.'):format(nameOf(id), billId, cur(bill.amount),
-        commission > 0 and (', your commission ' .. cur(commission)) or ''))
+    notify(sourceOf(bill.from), ('%s paid invoice #%d (%s)%s.'):format(nameOf(id), billId, cur(bill.amount),
+        commission > 0 and (', your commission ' .. cur(commission)) or ''), 'success')
     TriggerEvent('orp:billPaid', billId, bill.job, bill.from, id, bill.amount)
     return true, bill.amount
 end
@@ -122,7 +140,7 @@ local function cancelBill(player, target, billId)
     if bill.from ~= p and not (j.name == bill.job and j.boss) then return false, 'only the sender or the boss can cancel it' end
     if not takeBill(t, billId) then return false, 'already paid' end
     log(('%s cancelled invoice #%d of %s'):format(nameOf(p), billId, nameOf(t)))
-    reply(sourceOf(t), ('Invoice #%d (%s) was cancelled.'):format(billId, cur(bill.amount)))
+    notify(sourceOf(t), ('Invoice #%d (%s) was cancelled.'):format(billId, cur(bill.amount)), 'success')
     return true
 end
 
@@ -143,19 +161,19 @@ end
 
 RegisterCommand('bill', function(source, args)
     local target = targetArg(args[1])
-    if type(target) ~= 'number' or not args[2] then return reply(source, 'Usage: /bill <player id> <amount> <reason>') end
-    if distance(source, target) > Config.BillDistance then return reply(source, 'Too far away.') end
+    if type(target) ~= 'number' or not args[2] then return notify(source, 'Usage: /bill <player id> <amount> <reason>', 'error') end
+    if distance(source, target) > Config.BillDistance then return notify(source, 'Too far away.', 'error') end
     local ok, res = sendBill(source, target, args[2], table.concat(args, ' ', 3))
-    if not ok then return reply(source, 'Not sent: ' .. tostring(res)) end
+    if not ok then return notify(source, 'Not sent: ' .. tostring(res), 'error') end
     local j = core:GetJob(source)
-    reply(source, ('Invoice #%d sent.'):format(res))
-    reply(target, ('[ffd200]Invoice #%d from %s: %s[-] (%s). /bills, /paybill %d'):format(res, j.label, cur(tonumber(args[2])),
-        table.concat(args, ' ', 3), res))
+    notify(source, ('Invoice #%d of %s sent to %s.'):format(res, cur(tonumber(args[2])), nameOf(charId(target))), 'success')
+    notify(target, fit(('Invoice #%d from %s: %s ('):format(res, j.label, cur(tonumber(args[2]))),
+        table.concat(args, ' ', 3):sub(1, 120), ('). /bills, /paybill %d'):format(res)))
 end, { help = 'Sends an invoice (EMS, mechanic, taxi on duty)', params = { { name = 'id' }, { name = 'amount' }, { name = 'reason' } } })
 
 RegisterCommand('bills', function(source)
     local list = getBills(source)
-    if #list == 0 then return reply(source, 'You have no unpaid invoices.') end
+    if #list == 0 then return notify(source, 'You have no unpaid invoices.') end
     local jobs = core:GetJobs()
     for _, b in ipairs(list) do
         reply(source, ('#%d %s %s: %s'):format(b.id, jobs[b.job] and jobs[b.job].label or b.job, cur(b.amount), b.reason))
@@ -164,21 +182,21 @@ RegisterCommand('bills', function(source)
 end, { help = 'Your unpaid invoices' })
 
 RegisterCommand('paybill', function(source, args)
-    if not args[1] then return reply(source, 'Usage: /paybill <number|all>') end
+    if not args[1] then return notify(source, 'Usage: /paybill <number|all>', 'error') end
     local ok, res = payBill(source, args[1] == 'all' and 'all' or tonumber(args[1]))
-    reply(source, ok and ('Paid %s.'):format(cur(res)) or ('Not paid: ' .. tostring(res)))
+    notify(source, ok and ('Paid %s.'):format(cur(res)) or ('Not paid: ' .. tostring(res)), ok and 'success' or 'error')
 end, { help = 'Pays an invoice from your bank', params = { { name = 'number', help = 'invoice number or all' } } })
 
 RegisterCommand('cancelbill', function(source, args)
     local target = targetArg(args[1])
-    if not target or not tonumber(args[2] or '') then return reply(source, 'Usage: /cancelbill <player id or SteamID64> <invoice number>') end
+    if not target or not tonumber(args[2] or '') then return notify(source, 'Usage: /cancelbill <player id or SteamID64> <invoice number>', 'error') end
     local ok, err = cancelBill(source, target, args[2])
-    reply(source, ok and 'Invoice cancelled.' or ('Not cancelled: ' .. tostring(err)))
+    notify(source, ok and 'Invoice cancelled.' or ('Not cancelled: ' .. tostring(err)), ok and 'success' or 'error')
 end, { help = 'Cancels an invoice you sent (or, as boss, one of your job)', params = { { name = 'id' }, { name = 'number' } } })
 
 AddEventHandler('orp:playerLoaded', function(source)
     local n = #getBills(source)
-    if n > 0 then reply(source, ('You have %d unpaid invoices. /bills'):format(n)) end
+    if n > 0 then notify(source, ('You have %d unpaid invoices. /bills'):format(n)) end
 end)
 
 AddEventHandler('orp:characterDeleted', function(id) DeletePlayerData(id, 'bills') end)
