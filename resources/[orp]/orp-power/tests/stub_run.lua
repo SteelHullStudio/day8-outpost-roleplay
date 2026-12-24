@@ -29,7 +29,7 @@ local HOUR = 3600
 local function newWorld(store, before, cfg)
     local W = { kvp = store or {}, players = {}, chars = {}, staff = {}, bank = {}, society = {}, nodes = {}, circuits = {}, items = {},
         wires = {}, meters = {}, disabled = {}, props = {}, access = {}, residents = {}, notes = {}, sent = {}, cmds = {},
-        events = {}, net = {}, exports = {}, timers = {}, now = 1767787200 }
+        events = {}, net = {}, exports = {}, timers = {}, now = 1767787200, gw = {}, open = {}, links = {}, calls = {} }
     W.triggered = {}
     local S = { pairs = pairs, ipairs = ipairs, next = next, type = type, tostring = tostring, tonumber = tonumber, string = string,
         table = table, math = math, pcall = pcall, error = error, print = function() end, select = select, rawget = rawget }
@@ -92,6 +92,38 @@ local function newWorld(store, before, cfg)
     S.SetPowerCircuitOn = function(id, on) local c = W.circuits[id] if not c then return false end c.on = on return true end
     S.RemovePowerCircuit = function(id) local had = W.circuits[id] ~= nil W.circuits[id] = nil return had end
     S.SetPowerWiresVisible = function(p, visible) W.wires[k3(p)] = visible return true end
+    -- the game's wires (W.gw by 'a|b', the smaller key first) and orp-power's links (W.links by id)
+    local function pair(a, b) a, b = k3(a), k3(b) if a > b then a, b = b, a end return a .. '|' .. b end
+    function W.wire(a, b) W.gw[pair(a, b)] = true end
+    function W.cutWire(a, b) W.gw[pair(a, b)] = nil W.open[pair(a, b)] = nil end
+    function W.isOpen(a, b) return W.open[pair(a, b)] == true end
+    function W.isWired(a, b) return W.gw[pair(a, b)] == true end
+    S.GetPowerWires = function(p)
+        W.calls.wires = (W.calls.wires or 0) + 1
+        local k, list = k3(p), {}
+        for pr in pairs(W.gw) do
+            local a, b = pr:match('^(.-)|(.*)$')
+            local other = a == k and b or (b == k and a or nil)
+            if other then local n = W.nodes[other] if n then list[#list + 1] = { x = n.x, y = n.y, z = n.z } end end
+        end
+        for _, l in pairs(W.links) do
+            if k3(l.from) == k then list[#list + 1] = deepcopy(l.to) elseif k3(l.to) == k then list[#list + 1] = deepcopy(l.from) end
+        end
+        return list
+    end
+    S.SetPowerWireOpen = function(a, b, open)
+        if not W.gw[pair(a, b)] then return false end
+        W.open[pair(a, b)] = open ~= false or nil
+        return true
+    end
+    S.LinkPower = function(id, from, to)
+        if not W.nodes[k3(from)] or not W.nodes[k3(to)] or W.gw[pair(from, to)] then return false end
+        for lid, l in pairs(W.links) do if lid ~= id and pair(l.from, l.to) == pair(from, to) then return false end end
+        W.links[id] = { from = deepcopy(from), to = deepcopy(to) }
+        return true
+    end
+    S.UnlinkPower = function(id) local had = W.links[id] ~= nil W.links[id] = nil return had end
+    S.CheckPowerWire = function() if W.checkFail then return false, W.checkFail end return true end
     S.CreatePowerMeter = function(id) W.meters[id] = W.meters[id] or { kwh = 0 } return true end
     S.GetEnergyUsed = function(id) local m = W.meters[id] return m and m.kwh or nil end
     S.ResetPowerMeter = function(id) if not W.meters[id] then return false end W.meters[id].kwh = 0 return true end
@@ -147,6 +179,14 @@ local function newWorld(store, before, cfg)
             W.from(src, 'orp-power:holding', true)
         end
     end
+    -- the wire tool: true when orp-power refused the game's wire (it made its own)
+    function W.tool(src, action, from, fromName, to, toName)
+        local refused = false
+        for _, fn in ipairs(W.events.wireToolUsed or {}) do
+            if fn({ source = src }, { action = action, from = deepcopy(from), to = deepcopy(to), fromName = fromName, toName = toName }) == true then refused = true end
+        end
+        return refused
+    end
     -- the game's own window of a block; true when orp-power refused it
     function W.use(src, name, p)
         local refused = false
@@ -164,7 +204,7 @@ local function newWorld(store, before, cfg)
         for _, fn in ipairs(W.events.playerDropped or {}) do fn(p, 'disconnect') end
     end
     function W.act(src, key, action, data) W.from(src, 'orp-power:action', key, action, data) end
-    function W.cmd(src, name, ...) W.cmds[name](src, { ... }) end
+    function W.cmd(src, name, ...) if W.cmds[name] then W.cmds[name](src, { ... }) end end
     function W.loop() local due = W.timers W.timers = {} for _, fn in ipairs(due) do fn() end end
     function W.shown(src) local n = 0 for _, s in ipairs(W.sent) do if s.src == src and s.name == 'orp-power:show' then n = n + 1 end end return n end
     function W.last(src) for i = #W.sent, 1, -1 do if W.sent[i].src == src then return W.sent[i].payload end end end
@@ -637,6 +677,182 @@ do
     C2.fire('onClientResourceStart', 'orp-target')
     check(C2.targets.electricwirerelay and C2.targets.electricwirerelay.canInteract == nil and C2.global['orp-power:settings'] == nil,
         'client: Tool = false keeps the relay option as before')
+end
+
+-- nil-safe reads for the tests below (they also run against older versions)
+local function lampsOf(W, key, i)
+    local p = W.exports.GetPanel(key)
+    local c = p and p.circuits[i or 1]
+    return c and #c.lamps or 0, p and #p.circuits or 0
+end
+local function takenOf(W) return W.exports.GetTakenOver and W.exports.GetTakenOver() or {} end
+
+-- 18. the wire tool lays orp-power's wires: a lamp wired to a relay goes on its panel (no game wire), a switch too;
+--     a generator to a relay becomes a link, back after an ensure; Wires = 'lamps' and 'game' leave those to the game
+do
+    local R3 = { x = 9, y = 60, z = 9 }
+    local function world(W) room(W) W.node(R3, 'relay', 'electricwirerelay') end
+    local W = newWorld(nil, world)
+    W.join(1, '111')
+    check(W.tool(1, 'lay', PANEL, 'electricwirerelay', LAMP1, 'ceilingLight01_player') == true, 'wire tool: the game lays no wire from the relay to the lamp')
+    local p = W.exports.GetPanel('0_60_0')
+    check(p and #p.circuits == 1 and p.circuits[1].name == 'Lights' and W.has('0_60_0:c1', LAMP1) and W.noted(1, 'Ceiling Light 01 is on Lights of Electrical panel now', 'success'),
+        'wire tool: the lamp is on the panel, on a new circuit Lights')
+    check(W.tool(1, 'lay', PANEL, 'electricwirerelay', SWITCH, 'switchLight') == true and W.has('0_60_0:c1', SWITCH), 'wire tool: a switch goes on the same circuit')
+    check(W.tool(1, 'lay', GEN, 'generatorbank', PANEL, 'electricwirerelay') == true and W.links['orp-power:link:1_60_2>0_60_0'] ~= nil and W.noted(1, 'Linked Generatorbank to Electricwirerelay', 'success'),
+        'wire tool: a generator to the relay is a link of orp-power')
+    W.checkFail = 'too long for this wire'
+    check(W.tool(1, 'lay', PANEL, 'electricwirerelay', R3, 'electricwirerelay') == true and W.links['orp-power:link:0_60_0>9_60_9'] == nil and W.noted(1, 'No wire: too long for this wire', 'error'),
+        'wire tool: a link the wire check refuses is not made, and says why')
+    local W2 = newWorld(W.kvp, world)
+    check(W2.links['orp-power:link:1_60_2>0_60_0'] ~= nil, 'wire tool: an ensure makes the links again')
+    local W3 = newWorld(W.kvp, function(W3) W3.node(PANEL, 'relay', 'electricwirerelay') end)
+    check(W3.links['orp-power:link:1_60_2>0_60_0'] == nil and (W3.kvp.links or {})['orp-power:link:1_60_2>0_60_0'] == nil, 'wire tool: a link to a block that is gone is dropped')
+    local W4 = newWorld(nil, world, { Wires = 'lamps' })
+    W4.join(1, '111')
+    check(W4.tool(1, 'lay', PANEL, 'electricwirerelay', LAMP2, 'ceilingLight01_player') == true and W4.has('0_60_0:c1', LAMP2), "lamps: a lamp still goes on the panel")
+    check(W4.tool(1, 'lay', GEN, 'generatorbank', PANEL, 'electricwirerelay') == false and next(W4.links) == nil, "lamps: a generator's wire stays the game's")
+    local W5 = newWorld(nil, world, { Wires = 'game' })
+    W5.join(1, '111')
+    check(W5.tool(1, 'lay', PANEL, 'electricwirerelay', LAMP1, 'ceilingLight01_player') == false and W5.exports.GetPanel('0_60_0') == nil, "game: the game's own wires, as before")
+end
+
+-- 19. the wire tool into a panel that is not yours, or too far from it, is refused with the reason and changes nothing
+do
+    local FAR = { x = 30, y = 60, z = 0 }
+    local W = newWorld(nil, function(W) room(W) W.node(FAR, 'consumer', 'ceilingLight01_player') end)
+    W.join(1, '111'); W.join(2, '222')
+    W.tool(1, 'lay', PANEL, 'electricwirerelay', LAMP1, 'ceilingLight01_player')    -- player 1 owns the panel now
+    check(W.tool(2, 'lay', PANEL, 'electricwirerelay', LAMP2, 'ceilingLight01_player') == true and not W.has('0_60_0:c1', LAMP2) and W.noted(2, 'No wire: this panel is not yours', 'error'),
+        'refused: a panel that is not yours')
+    check(W.tool(1, 'lay', PANEL, 'electricwirerelay', FAR, 'ceilingLight01_player') == true and W.noted(1, 'too far from the panel', 'error') and select(2, lampsOf(W, '0_60_0')) == 1,
+        'refused: too far, and no empty circuit is left behind')
+end
+
+-- 20. an old world with the game's wires: the lamps wired to a relay are taken over once as a player comes near (on the
+--     relay's panel, the old wires held open and hidden); the switch before the relay and a door stay wired; an ensure
+--     holds them open again without taking them over twice; a cut with the wire tool is a cut for real
+local R2, L3, L4, L5 = { x = 200, y = 60, z = 0 }, { x = 203, y = 60, z = 0 }, { x = 205, y = 61, z = 0 }, { x = 201, y = 60, z = 4 }
+local G2, SW2, DOOR = { x = 196, y = 60, z = 0 }, { x = 198, y = 60, z = 0 }, { x = 202, y = 60, z = -3 }
+local function oldBase(W)
+    W.node(G2, 'source', 'generatorbank')
+    W.node(SW2, 'switch', 'switchLight')
+    W.node(R2, 'relay', 'electricwirerelay')
+    W.node(L3, 'consumer', 'ceilingLight01_player')
+    W.node(L4, 'consumer', 'streetLight01')
+    W.node(L5, 'consumer', 'ceilingLight01_player')
+    W.node(DOOR, 'consumer', 'poweredDoor1')
+    W.wire(G2, SW2); W.wire(SW2, R2); W.wire(R2, L3); W.wire(R2, L4); W.wire(R2, L5); W.wire(R2, DOOR)
+end
+do
+    local W = newWorld(nil, oldBase)
+    W.join(1, '111', { x = 210, y = 60, z = 0 })
+    check(W.exports.GetPanel('200_60_0') == nil, 'takeover: nothing before a player comes near')
+    W.loop()
+    local p = W.exports.GetPanel('200_60_0')
+    check(p and #p.circuits == 1 and p.circuits[1].name == 'Lights' and lampsOf(W, '200_60_0') == 3 and W.has('200_60_0:c1', L4), 'takeover: the three lamps are on the relay\'s panel')
+    check(W.isOpen(R2, L3) and W.isOpen(R2, L4) and W.isOpen(R2, L5) and W.isWired(R2, L3), 'takeover: their old wires are held open, and still there for the save')
+    check(not W.isOpen(R2, DOOR) and not W.isOpen(SW2, R2) and not W.isOpen(G2, SW2) and not W.has('200_60_0:c1', DOOR), 'takeover: the door and the switch before the relay stay wired')
+    check(W.wires['200_60_0'] == false and (W.circuits['200_60_0:c1'] or {}).on == true, 'takeover: the old wires are hidden, the lamps stay lit')
+    local W2 = newWorld(W.kvp, oldBase)
+    check(W2.isOpen(R2, L3) and W2.isOpen(R2, L5) and lampsOf(W2, '200_60_0') == 3, 'takeover: an ensure holds them open again')
+    W2.join(1, '111', { x = 210, y = 60, z = 0 })
+    W2.loop()
+    check(select(2, lampsOf(W2, '200_60_0')) == 1 and lampsOf(W2, '200_60_0') == 3, 'takeover: and does not take them over twice')
+    check(W2.tool(1, 'cut', R2, 'electricwirerelay', L3, 'ceilingLight01_player') == false and takenOf(W2)['203_60_0'] == nil and W2.has('200_60_0:c1', L3) and W2.isOpen(R2, L5),
+        'takeover: the wire tool cuts an old wire for real; its lamp stays on the panel')
+end
+
+-- 21. the way back: /powerwires restore closes every old wire, takes the lamps off, removes the panels it made and
+--     shows their wires; no takeover follows until /powerwires takeover, also after an ensure
+do
+    local W = newWorld(nil, oldBase)
+    W.join(1, '111', { x = 210, y = 60, z = 0 })
+    W.staff[1] = true
+    W.loop()
+    W.cmd(1, 'powerwires', 'restore')
+    check(not W.isOpen(R2, L3) and not W.isOpen(R2, L4) and W.isWired(R2, L3) and W.noted(1, '3 old wire(s) given back', 'info'), 'restore: the old wires carry the power again')
+    check(W.exports.GetPanel('200_60_0') == nil and W.circuits['200_60_0:c1'] == nil and W.wires['200_60_0'] == true, 'restore: the panel it made is gone, its wires are shown again')
+    W.loop()
+    check(not W.isOpen(R2, L3), 'restore: no new takeover')
+    local W2 = newWorld(W.kvp, oldBase)
+    W2.join(1, '111', { x = 210, y = 60, z = 0 })
+    W2.loop()
+    check(not W2.isOpen(R2, L3) and W2.exports.GetPanel('200_60_0') == nil, 'restore: an ensure does not take them over again')
+    W2.staff[1] = true
+    W2.cmd(1, 'powerwires', 'takeover')
+    W2.loop()
+    check(W2.isOpen(R2, L3) and W2.has('200_60_0:c1', L3), 'restore: /powerwires takeover takes them over again')
+    W2.staff[2] = nil
+    W2.join(2, '222', { x = 210, y = 60, z = 0 })
+    local before = #W2.notes
+    W2.cmd(2, 'powerwires', 'restore')
+    check(W2.isOpen(R2, L3) and #W2.notes == before, 'restore: only staff')
+end
+
+-- 22. a panel opened with the tool takes its relay's old lamps over first; a lamp already on a panel is left alone
+do
+    local W = newWorld(nil, function(W)
+        oldBase(W)
+        W.node({ x = 207, y = 60, z = 0 }, 'relay', 'electricwirerelay')
+        W.node({ x = 208, y = 60, z = 1 }, 'consumer', 'ceilingLight01_player')
+        W.wire({ x = 207, y = 60, z = 0 }, { x = 208, y = 60, z = 1 })
+    end, { TakeOverSeconds = 3600 })
+    W.join(1, '111', { x = 206, y = 60, z = 0 })
+    W.from(1, 'orp-power:open', R2)
+    local p = W.last(1)
+    check(p and p.key == '200_60_0' and W.isOpen(R2, L3) and lampsOf(W, '200_60_0') == 3, 'open: the panel shows its lamps taken over')
+    check(not W.isOpen({ x = 207, y = 60, z = 0 }, { x = 208, y = 60, z = 1 }) or W.exports.GetPanel('207_60_0') ~= nil, 'open: another relay around is only taken over with its own panel')
+end
+
+-- The bench (ORP_BENCH=1): 300 lamps on 25 relays behind one generator, wired the old way; a player walks past them.
+-- Times include the fake natives of this file, so they are an upper bound; the counts are exact.
+if os.getenv('ORP_BENCH') == '1' then
+    local function size(v)
+        if type(v) == 'table' then local n = 2 for k, x in pairs(v) do n = n + size(k) + size(x) + 2 end return n end
+        return #tostring(v) + 2
+    end
+    local function town(W)
+        local G = { x = 990, y = 60, z = 0 }
+        W.node(G, 'source', 'generatorbank')
+        for r = 0, 24 do
+            local R = { x = 1000 + r * 20, y = 60, z = 0 }
+            W.node(R, 'relay', 'electricwirerelay')
+            W.wire(G, R)
+            for i = 1, 12 do
+                local L = { x = R.x + (i % 6) - 2, y = 61 + math.floor(i / 6), z = 3 + (i % 3) }
+                W.node(L, 'consumer', 'ceilingLight01_player')
+                W.wire(R, L)
+            end
+        end
+    end
+    local function walk(W, players)
+        local t, kb = 0, 0
+        for step = 0, 50 do
+            for i = 1, players do W.players[i].position = { x = 1000 + step * 10, y = 60, z = i } end
+            collectgarbage('collect')
+            local m, c = collectgarbage('count'), os.clock()
+            W.loop()
+            t, kb = t + (os.clock() - c), kb + math.max(0, collectgarbage('count') - m)
+        end
+        return t * 1000, kb
+    end
+    for _, mode in ipairs({ { name = 'before (no takeover)', cfg = { TakeOver = false } }, { name = 'after (takeover)', cfg = {} } }) do
+        local W = newWorld(nil, town, mode.cfg)
+        for i = 1, 20 do W.join(i, tostring(100 + i), { x = 1000, y = 60, z = i }) end
+        W.calls.wires = 0
+        local walkMs, walkKb = walk(W, 20)
+        local taken = 0 for _ in pairs(W.exports.GetTakenOver and W.exports.GetTakenOver() or {}) do taken = taken + 1 end
+        -- the same walk again: every part of the map was seen, what is left is the sweep itself
+        local idleMs, idleKb = walk(W, 20)
+        local bytes = 0 for k, v in pairs(W.kvp) do if k:find('^panel:') or k == 'takeover' or k == 'links' then bytes = bytes + size(v) end end
+        local c = os.clock()
+        local W2 = newWorld(W.kvp, town, mode.cfg)
+        local startMs = (os.clock() - c) * 1000
+        local open = 0 for k in pairs(W2.open) do open = open + 1 end
+        print(('BENCH %-21s 300 lamps, 20 players: first walk %6.1f ms (%5.0f kB), taken over %3d, GetPowerWires %2d; same walk again %5.2f ms (%4.0f kB) = %.3f ms a sweep; kvp %6d B; ensure %5.1f ms, %3d held open'):format(
+            mode.name, walkMs, walkKb, taken, W.calls.wires, idleMs, idleKb, idleMs / 51, bytes, startMs, open))
+    end
 end
 
 print(('%d passed, %d failed'):format(passes, failures))

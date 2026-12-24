@@ -386,6 +386,8 @@ local function panelFor(key, pos)
     return nil
 end
 
+local takeOver   -- below, with the wire tool
+
 local function open(player, pos)
     if type(pos) ~= 'table' or type(pos.x) ~= 'number' or type(pos.y) ~= 'number' or type(pos.z) ~= 'number' then return false, 'no panel there' end
     if type(player) == 'number' and player > 0 and not hasTool(player) then return false, text('NeedTool') end
@@ -406,6 +408,7 @@ local function open(player, pos)
         if not at or dist(at, aimed) > 8 then return false, 'too far away' end
         viewers[player] = key
         focused[player] = focus
+        takeOver(posOf(key), Config.Radius)
         local out = payload(player, key)
         out.focus = focus
         TriggerClientEvent('orp-power:show', player, out)
@@ -424,6 +427,260 @@ AddEventHandler('blockActivated', function(player, block)
     if hasTool(src) then return end
     notify(src, text('NeedToolWindow', pretty(block.name) or 'device'), 'info')
     return true
+end)
+
+-- ---------------------------------------------------------------- the wire tool on orp-power
+-- Day8Core 0.7.240 tells when a player lays or cuts a wire with the wire tool (wireToolUsed) and can hold an old wire
+-- open (SetPowerWireOpen). A lamp or device wired to a relay goes on that relay's panel, without a wire; any other wire
+-- becomes a link of orp-power (Wires = 'orp'). Old wires of the game are taken over once, as players come near them:
+-- a lamp wired to a relay goes on its panel and the old wire is held open. It stays in the world's save, so
+-- /powerwires restore gives every one back. Older cores: the game's wires, as before.
+local links = {}          -- link id -> { from = key, to = key, by = character }
+local taken = {}          -- lamp key -> { from = relay key }: an old wire of the game, held open
+local scanned, cells = {}, {}
+local takeOverOff = false
+
+local function wireMode() return Config.Wires or 'orp' end
+local function isDevice(n) return n ~= nil and not n.resource and (n.kind == 'consumer' or n.kind == 'switch') end
+local function storeWires()
+    SetResourceKvp('links', links)
+    SetResourceKvp('takeover', taken)
+end
+
+local function takeOverName(name)
+    if Config.TakeOverAll then return true end
+    name = string.lower(tostring(name or ''))
+    for _, m in ipairs(Config.TakeOverMatch or {}) do
+        if name:find(string.lower(m), 1, true) then return true end
+    end
+    return false
+end
+
+-- The circuit a wired lamp goes on: the panel's first circuit with room, or a new one (WiredCircuit)
+local function circuitFor(player, key)
+    local p = panels[key]
+    for _, c in ipairs(p and p.circuits or {}) do
+        if #c.lamps + #c.switches < Config.MaxPerCircuit then return c.id end
+    end
+    local ok, err = act(player, key, 'newCircuit', { name = text('WiredCircuit') })
+    if not ok then return nil, err end
+    p = panels[key]
+    local c = p and p.circuits[#p.circuits]
+    return c and c.id, c == nil and 'no circuit' or nil
+end
+
+local function layWire(src, w)
+    local fromKey, toKey = keyOf(w.from), keyOf(w.to)
+    local a, b = GetPowerNode(posOf(fromKey)), GetPowerNode(posOf(toKey))
+    if not a or not b then return nil end
+    local relayKey, devKey, devName
+    if isDevice(b) and (panels[fromKey] or isPanelBlock(w.fromName)) then relayKey, devKey, devName = fromKey, toKey, w.toName
+    elseif isDevice(a) and (panels[toKey] or isPanelBlock(w.toName)) then relayKey, devKey, devName = toKey, fromKey, w.fromName end
+    if relayKey then
+        -- a lamp, switch or device on a relay: onto that relay's panel
+        local rpos, dpos = posOf(relayKey), posOf(devKey)
+        local err
+        if not canEdit(src, rpos, panels[relayKey]) then err = 'this panel is not yours'
+        elseif dist(rpos, dpos) > Config.Radius + 0.5 then err = ('too far from the panel (at most %d m)'):format(Config.Radius) end
+        local id
+        if not err then id, err = circuitFor(src, relayKey) end
+        local ok = id ~= nil
+        if ok then ok, err = act(src, relayKey, 'assign', { id = id, node = devKey }) end
+        if not ok then
+            notify(src, text('WireRefused', err or 'not here'), 'error')
+            return true
+        end
+        local p = panels[relayKey]
+        local c = p and findCircuit(p, id)
+        notify(src, text('OnPanel', pretty(devName) or 'device', c and c.name or id, p and p.name or 'the panel'), 'success')
+        return true
+    end
+    if wireMode() ~= 'orp' then return nil end
+    -- any other wire: a link of orp-power
+    for _, k in ipairs({ fromKey, toKey }) do
+        local pos = posOf(k)
+        if propertyAt(pos) and not canEdit(src, pos, nil) then
+            notify(src, text('WireRefused', 'that is not yours'), 'error')
+            return true
+        end
+    end
+    local check = native('CheckPowerWire')
+    if check then
+        local ok, why = check(posOf(fromKey), posOf(toKey))
+        if ok == false then
+            notify(src, text('WireRefused', why or 'these two cannot be wired'), 'error')
+            return true
+        end
+    end
+    local link = native('LinkPower')
+    if not link then return nil end
+    local id = 'orp-power:link:' .. fromKey .. '>' .. toKey
+    if not link(id, posOf(fromKey), posOf(toKey)) then
+        notify(src, text('WireRefused', 'they are wired already'), 'error')
+        return true
+    end
+    links[id] = { from = fromKey, to = toKey, by = charId(src) }
+    storeWires()
+    notify(src, text('Linked', pretty(w.fromName) or 'power block', pretty(w.toName) or 'power block'), 'success')
+    return true
+end
+
+AddEventHandler('wireToolUsed', function(player, w)
+    if wireMode() == 'game' or type(w) ~= 'table' or type(w.from) ~= 'table' or type(w.to) ~= 'table' then return end
+    local src = type(player) == 'table' and player.source or player
+    if w.action == 'cut' then
+        -- an old wire that was taken over is cut for real now; its lamp stays on its panel
+        local k = keyOf(w.to)
+        if taken[k] and taken[k].from == keyOf(w.from) then
+            taken[k] = nil
+            storeWires()
+        end
+        return
+    end
+    if w.action == 'lay' then return layWire(src, w) end
+end)
+
+-- The circuit the takeover puts the lamps of a relay on: WiredCircuit with room, or another one
+local function takeCircuit(key)
+    local p = panels[key]
+    if not p then
+        p = { pos = posOf(key), name = 'Electrical panel', hideWires = false, circuits = {}, next = 1, takenOver = true }
+        panels[key] = p
+    end
+    for _, c in ipairs(p.circuits) do
+        if c.name:find(text('WiredCircuit'), 1, true) == 1 and #c.lamps + #c.switches < Config.MaxPerCircuit then return c, p end
+    end
+    if #p.circuits >= Config.MaxCircuits then return nil, p end
+    local c = { id = 'c' .. p.next, name = #p.circuits == 0 and text('WiredCircuit') or (text('WiredCircuit') .. ' ' .. p.next), lamps = {}, switches = {}, on = true }
+    p.next = p.next + 1
+    p.circuits[#p.circuits + 1] = c
+    return c, p
+end
+
+-- Old wires of the game around a point: every lamp wired straight to a relay goes on that relay's panel and its wire is
+-- held open. A relay is looked at once a run; what was taken over is kept.
+function takeOver(at, radius)
+    local hold, wiresOf = native('SetPowerWireOpen'), native('GetPowerWires')
+    if not Config.TakeOver or takeOverOff or not hold or not wiresOf or type(at) ~= 'table' then return 0 end
+    local n = 0
+    for _, node in ipairs(GetPowerNodesNear(at, math.min(256, radius or Config.TakeOverRadius))) do
+        local rk = keyOf(node)
+        if not scanned[rk] and node.kind == 'relay' and not node.resource and (panels[rk] or isPanelBlock(blockName(node))) then
+            scanned[rk] = true
+            local rpos = posOf(rk)
+            local home = propertyAt(rpos)
+            local changed, p, made = {}, panels[rk], panels[rk] == nil
+            for _, q in ipairs(wiresOf(rpos) or {}) do
+                local dk = keyOf(q)
+                local dpos = posOf(dk)
+                if not used[dk] and not taken[dk] and not panels[dk] and dist(dpos, rpos) <= Config.Radius + 0.5 then
+                    local d = GetPowerNode(dpos)
+                    local there = propertyAt(dpos)
+                    if d and not d.resource and d.kind == 'consumer' and (there and there.id) == (home and home.id) and takeOverName(blockName(dpos)) then
+                        local c
+                        c, p = takeCircuit(rk)
+                        if not c then break end
+                        if hold(rpos, dpos, true) then
+                            c.lamps[#c.lamps + 1] = dk
+                            used[dk] = { panel = rk, circuit = c.id, role = 'lamp' }
+                            taken[dk] = { from = rk }
+                            changed[c] = true
+                            n = n + 1
+                        end
+                    end
+                end
+            end
+            if next(changed) then
+                for c in pairs(changed) do apply(rk, c, true) end
+                if Config.TakeOverHides and not p.hideWires then
+                    p.hideWires, p.hidByTakeOver = true, true
+                    setWires(p)
+                end
+                save(rk)
+                refresh(rk)
+            elseif made then
+                panels[rk] = nil     -- nothing on it could be taken over
+            end
+        end
+    end
+    if n > 0 then
+        storeWires()
+        log(('took over %d old wire(s) near %s'):format(n, keyOf(at)))
+    end
+    return n
+end
+
+-- Every TakeOverSeconds: the old wires around each player who came into a new part of the map
+local function sweep()
+    if Config.TakeOver and not takeOverOff and native('SetPowerWireOpen') then
+        local size = math.max(16, tonumber(Config.TakeOverRadius) or 64)
+        for _, pl in ipairs(core:GetOnlinePlayers() or {}) do
+            local who = pl.source and GetPlayer(pl.source)
+            local at = who and who.position
+            if at then
+                local cell = math.floor(at.x / size) .. '_' .. math.floor(at.z / size)
+                if not cells[cell] then
+                    cells[cell] = true
+                    takeOver(at, size)
+                end
+            end
+        end
+    end
+    SetTimeout(math.max(5, tonumber(Config.TakeOverSeconds) or 20) * 1000, sweep)
+end
+
+-- Gives every old wire back: closed again, its lamp off the circuit the takeover put it on; no more takeovers until
+-- /powerwires takeover.
+local function restoreWires()
+    local hold = native('SetPowerWireOpen')
+    local n = 0
+    for dk, t in pairs(taken) do
+        if hold then hold(posOf(t.from), posOf(dk), false) end
+        local u = used[dk]
+        if u and u.panel == t.from then release(t.from, dk) end
+        n = n + 1
+    end
+    taken = {}
+    local keys = {}
+    for key in pairs(panels) do keys[#keys + 1] = key end
+    for _, key in ipairs(keys) do
+        local p = panels[key]
+        if p.hidByTakeOver then
+            p.hidByTakeOver, p.hideWires = nil, false
+            setWires(p)
+        end
+        local empty = true
+        for _, c in ipairs(p.circuits) do if #c.lamps + #c.switches > 0 then empty = false end end
+        if p.takenOver and empty then
+            local rm = native('RemovePowerCircuit')
+            for _, c in ipairs(p.circuits) do if rm then rm(circuitName(key, c)) end end
+            panels[key] = nil
+        end
+        save(key)
+        refresh(key)
+    end
+    takeOverOff = true
+    SetResourceKvp('takeover:off', true)
+    storeWires()
+    log(('gave %d old wire(s) back'):format(n))
+    return n
+end
+
+local function count(t) local n = 0 for _ in pairs(t) do n = n + 1 end return n end
+
+RegisterCommand('powerwires', function(source, args)
+    if source ~= 0 and not isStaff(source) then return end
+    local say = function(t) if source == 0 then print('orp-power: ' .. t) else notify(source, t, 'info') end end
+    local what = args and args[1]
+    if what == 'restore' then
+        say(('%d old wire(s) given back; no takeover until /powerwires takeover'):format(restoreWires()))
+    elseif what == 'takeover' then
+        takeOverOff, scanned, cells = false, {}, {}
+        DeleteResourceKvp('takeover:off')
+        say('old wires are taken over again as players come near them')
+    else
+        say(('wire tool: %s; %d old wire(s) taken over (%s); %d link(s)'):format(wireMode(), count(taken), takeOverOff and 'takeover off' or 'takeover on', count(links)))
+    end
 end)
 
 RegisterNetEvent('orp-power:open', function(pos)
@@ -676,6 +933,18 @@ local function start()
         if p.hideWires then setWires(p) end
         for _, c in ipairs(p.circuits) do apply(key, c, true) count = count + 1 end
     end
+    -- the wire tool's links and the old wires that were taken over (held open again: that ends with the resource)
+    links = type(GetResourceKvp('links')) == 'table' and GetResourceKvp('links') or {}
+    taken = type(GetResourceKvp('takeover')) == 'table' and GetResourceKvp('takeover') or {}
+    takeOverOff = GetResourceKvp('takeover:off') == true
+    local hold, link, dropped = native('SetPowerWireOpen'), native('LinkPower'), false
+    for dk, t in pairs(taken) do
+        if hold and not hold(posOf(t.from), posOf(dk), true) then taken[dk], dropped = nil, true end
+    end
+    for id, l in pairs(links) do
+        if link and not link(id, posOf(l.from), posOf(l.to)) then links[id], dropped = nil, true end
+    end
+    if dropped then storeWires() end
     props = {}
     if Config.Meters then
         for _, pr in ipairs(housing() or {}) do
@@ -688,6 +957,7 @@ local function start()
     end
     print(('orp-power: %d circuit(s) on %d panel(s), %d metered propert%s'):format(count, (function() local n = 0 for _ in pairs(panels) do n = n + 1 end return n end)(), #props, #props == 1 and 'y' or 'ies'))
     SetTimeout(Config.SaveMinutes * 60000, loop)
+    SetTimeout(math.max(5, tonumber(Config.TakeOverSeconds) or 20) * 1000, sweep)
 end
 
 AddEventHandler('onResourceStart', function(name)
@@ -736,4 +1006,17 @@ exports('AddUsage', function(propId, kwh)
         end
     end
     return nil
+end)
+
+-- the wire tool and the old wires (Day8Core 0.7.240 or newer)
+exports('TakeOver', function(pos, radius) return takeOver(pos, radius) end)
+exports('RestoreWires', function() return restoreWires() end)
+exports('GetLinks', function() return links end)
+exports('GetTakenOver', function() return taken end)
+exports('Unlink', function(id)
+    if type(id) ~= 'string' or not links[id] then return false end
+    links[id] = nil
+    storeWires()
+    local unlink = native('UnlinkPower')
+    return unlink == nil or unlink(id) == true
 end)

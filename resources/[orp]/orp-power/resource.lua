@@ -1,7 +1,7 @@
 name 'orp-power'
-version '0.3.1'
+version '0.4.0'
 author 'Steel Hull Studio'
-description 'Electricity without a cable to every lamp: a panel at a relay to group lamps and switches into circuits, timers, hidden wires, and a power company with meters and bills'
+description 'Electricity without a cable to every lamp: the wire tool puts lamps on a panel at a relay, circuits, timers, links instead of wires, old wires taken over, and a power company with meters and bills'
 game_version '3.5'
 
 config 'config.lua'

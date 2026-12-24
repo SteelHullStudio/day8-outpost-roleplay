@@ -27,6 +27,28 @@ Config = {
     ToolWindows = { 'electrictimerrelay', 'motionsensor', 'pressureplate', 'tripwirepost' },
     -- How far around a player holding the tool the target menu offers the panel on power blocks, in metres
     ToolReach = 24,
+
+    -- What the wire tool lays (Day8Core 0.7.240 or newer; older cores lay the game's own wires):
+    --   'orp'   a lamp, switch or device wired to a relay goes on that relay's panel, without a wire (on its first
+    --           circuit with room, or a new one, Text.WiredCircuit); any other wire (a generator, battery or solar bank to a
+    --           relay, a relay to a relay) becomes a link of orp-power: it carries the power, no wire on screen
+    --   'lamps' only lamps, switches and devices go on a panel; other wires stay the game's
+    --   'game'  the game's own wires for everything, as before 0.4.0
+    Wires = 'orp',
+    -- Old wires of the game are taken over once, as players come near them: a lamp wired straight to a relay goes on
+    -- that relay's panel (Text.WiredCircuit) and its old wire is held open. The wire stays in the world's save, so nothing
+    -- is lost: /powerwires restore gives every one back. false: old wires stay as they are, and keep working.
+    TakeOver = true,
+    -- Which blocks are taken over: names with one of these in them (any case). TakeOverAll = true: every device
+    -- wired to a relay (doors, traps, speakers too, then switched with the lights).
+    TakeOverMatch = { 'light', 'lamp', 'lantern' },
+    TakeOverAll = false,
+    -- Around each player, once for every part of the map this size (metres) they come into
+    TakeOverRadius = 64,
+    -- How often the players' places are looked at, in seconds
+    TakeOverSeconds = 20,
+    -- Hide the old wires of a panel that was taken over (open, they carry nothing); the panel can show them again
+    TakeOverHides = true,
     -- What players read
     Text = {
         NeedTool = 'Hold the wire tool to open the electrical settings.',
@@ -34,6 +56,10 @@ Config = {
         NoPanel = 'No panel near this block: aim at a relay with the wire tool to make one.',
         PanelOption = 'Electrical panel',
         SettingsOption = 'Electrical settings',
+        WiredCircuit = 'Lights',    -- the circuit a wired lamp goes on when its panel has none with room
+        OnPanel = '%s is on %s of %s now: no wire needed. Change its circuit in the panel.',
+        Linked = 'Linked %s to %s.',
+        WireRefused = 'No wire: %s.',
     },
     -- How far from the panel a lamp or switch may be, in metres
     Radius = 14,

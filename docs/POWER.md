@@ -27,6 +27,32 @@ When a relay is picked up or moved, its old panel lets go of its lamps and switc
 the new spot can take them. `Hide this panel's cables` hides the wires that leave the relay, for
 everyone; they keep working.
 
+## The wire tool lays orp-power's wires
+With Day8Core 0.7.240 or newer the wire tool works on orp-power instead of the game's wires (`Wires` in
+config.lua):
+
+- A lamp, switch or device wired to a relay goes on that relay's panel, without a wire: on its first
+  circuit with room, or a new circuit Lights. The player reads where it went; the panel moves it to
+  another circuit. A panel that is not yours, or a lamp more than `Radius` away, is refused with the
+  reason.
+- Any other wire (a generator, battery or solar bank to a relay, a relay to a relay) becomes a link of
+  orp-power: it carries the power without a wire on screen, after the same length and voltage check as
+  the game's wire. Links come back after a restart.
+- `Wires = 'lamps'` sends only lamps, switches and devices to panels; `'game'` keeps the game's own wires,
+  as before 0.4.0. Older cores always lay the game's wires.
+
+Old worlds keep their wires and are taken over once, as players come near them (`TakeOver`): every lamp
+wired straight to a relay goes on that relay's panel (circuit Lights), its old wire is held open and hidden.
+The wire stays in the world's save, so nothing is lost. Switches before a relay, doors, traps and other
+devices stay wired (`TakeOverMatch`, `TakeOverAll`). Cutting a taken-over wire with the wire tool cuts it for
+real; its lamp stays on the panel.
+
+| Command (staff) | What |
+|---|---|
+| `/powerwires` | what the wire tool lays, how many old wires were taken over, how many links |
+| `/powerwires restore` | gives every old wire back: closed again, its lamp off the panel the takeover made; no takeover until the next command |
+| `/powerwires takeover` | takes old wires over again as players come near them |
+
 The game's own settings windows of timer relays, motion sensors, pressure plates and trip wires open
 only with the wire tool in the hand too (`ToolWindows`). Generators, battery banks and solar banks open
 without it, for fuel and batteries. `Tool = false` in config.lua turns the wire tool rule off.
@@ -73,6 +99,10 @@ Tests: `luajit resources/[orp]/orp-power/tests/stub_run.lua resources/[orp]/orp-
 | `GetPanel(key)`, `GetPayload(player, key)` | a panel as stored, and as the page gets it |
 | `ReadMeter(property)`, `AddUsage(property, kWh)` | a property's meter; add or take off usage |
 | `Bill(property)`, `PayOpen(player)` | bill a property now; pay a player's open bills |
+| `TakeOver(pos, radius)` | takes the old wires around a point over now; returns how many |
+| `RestoreWires()` | what `/powerwires restore` does; returns how many wires were given back |
+| `GetLinks()`, `Unlink(id)` | the wire tool's links (`id` -> `{ from, to, by }`); remove one |
+| `GetTakenOver()` | the old wires held open: lamp key -> `{ from = relay key }` |
 
 Event: `orp-power:reconnected` (property), on the server, once a paid property's meter is saved without its cut.
 orp-electrician then switches on what City Power has connected.
