@@ -25,8 +25,8 @@ Config = {
     },
     -- A category that is not listed above is not sent: a new one never starts posting by itself. List the ones you
     -- want (police = true, or with a colour and title), or set this to true to send every other category under its
-    -- own name. ORP's other resources log police, ems, health, hygiene, billing, dispatch, housing, jobs, power,
-    -- trader, vehicles, duty and license.
+    -- own name. ORP's other resources log police, ems, health, hygiene, billing, daily, dispatch, housing, jobs,
+    -- power, trader, vehicles, duty and license.
     OtherCategories = false,
 
     -- Also log joins and leaves (category player)

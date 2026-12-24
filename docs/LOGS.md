@@ -16,7 +16,7 @@ set orp_logs_webhook_money  "https://discord.com/api/webhooks/..."   # optional:
 Categories: `money`, `society`, `job`, `admin`, `report`, `player`, `core` are listed in `config.lua`, where you can
 switch one off, change its colour and title, the batch interval and the sender name. A category that is not listed is
 not sent, so a new one never starts posting by itself. The other resources log `police`, `ems`, `health`, `hygiene`,
-`billing`, `dispatch`, `housing`, `jobs`, `power`, `trader`, `vehicles`, `duty` and `license`: list the ones you want
+`billing`, `daily`, `dispatch`, `housing`, `jobs`, `power`, `trader`, `vehicles`, `duty` and `license`: list the ones you want
 (`police = true` sends it under its own name, or give it a colour and title), or set `OtherCategories = true` to send
 every category. A `config.lua` that orp-logs 0.1.2 wrote has `OtherCategories = true`: set it to `false` there to
 get this. Each category can have its own channel: `set orp_logs_webhook_<category> "..."`.

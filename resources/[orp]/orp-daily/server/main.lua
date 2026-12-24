@@ -1,12 +1,15 @@
 local core = exports['orp-core']
 local since = {}
+local NOTICE_MAX = 200
 
 local function native(name) return rawget(_G, name) end
 local function reply(s, t) if type(s) == 'number' and s > 0 then SendChatMessage(s, t) end end
-local function notify(s, t, kind)
+local function notify(s, t, kind, seconds)
     if type(s) ~= 'number' or s <= 0 then return end
+    t = tostring(t)
+    if #t > NOTICE_MAX then t = t:sub(1, NOTICE_MAX - 3) .. '...' end
     local n = native('Notify')
-    if n then n(s, t, { type = kind or 'info' }) else SendChatMessage(s, t) end
+    if n then n(s, t, { type = kind or 'info', seconds = seconds }) else SendChatMessage(s, t) end
 end
 local function cur(n) return '$' .. tostring(math.floor(n)) end
 local function log(message) TriggerEvent('orp:log', 'daily', message, {}) end
@@ -18,6 +21,11 @@ local function charId(player)
     if byChar then return byChar(player) end
     local s = GetPlayerSteamId(player)
     return s and (s:gsub('^Steam_', '')) or nil
+end
+
+local function sourceOf(id)
+    for _, p in ipairs(core:GetOnlinePlayers()) do if p.id == id then return p.source end end
+    return nil
 end
 
 local function nameOf(id)
@@ -40,33 +48,68 @@ local function rewardFor(streak)
     return list[i], i
 end
 
-local function describe(r)
+local function partsOf(r)
     local parts = {}
-    if r.money and r.money > 0 then parts[#parts + 1] = cur(r.money) .. (r.account == 'cash' and ' cash' or ' on the bank') end
-    for _, it in ipairs(r.items or {}) do parts[#parts + 1] = ('%dx %s'):format(it.count or 1, it.name) end
-    return #parts > 0 and table.concat(parts, ', ') or 'nothing'
+    if r.money and r.money > 0 then
+        local cash = r.account == 'cash'
+        parts[1] = { money = r.money, account = cash and 'cash' or 'bank', text = cur(r.money) .. (cash and ' cash' or ' on the bank') }
+    end
+    for _, it in ipairs(r.items or {}) do
+        local count = it.count or 1
+        parts[#parts + 1] = { item = it.name, count = count, text = ('%dx %s'):format(count, tostring(it.name)) }
+    end
+    return parts
 end
+
+local function textOf(parts)
+    local t = {}
+    for _, p in ipairs(parts) do t[#t + 1] = p.reason and ('%s (%s)'):format(p.text, p.reason) or p.text end
+    return #t > 0 and table.concat(t, ', ') or 'nothing'
+end
+
+local function describe(r) return textOf(partsOf(r)) end
 
 local function status(player)
     local id = charId(player)
-    if not id then return nil end
+    if not id or not core:GetCharacter(id) then return nil end
+    local source = type(player) == 'number' and player or sourceOf(id)
     local d = GetPlayerData(id, 'daily') or {}
     local now = today()
     local claimed = d.last == now
     local keeps = d.last and (now - d.last) <= 1 + (Config.GraceDays or 0)
     local next = claimed and (d.streak or 1) + 1 or (keeps and (d.streak or 0) + 1 or 1)
-    local wait = 0
-    if type(player) == 'number' and since[player] then
-        wait = math.max(0, math.ceil(((Config.MinOnlineMinutes or 0) * 60 - (os.time() - since[player])) / 60))
-    end
+    local online = source and since[source] and os.time() - since[source] or 0
+    local wait = math.max(0, math.ceil(((Config.MinOnlineMinutes or 0) * 60 - online) / 60))
     return { claimed = claimed, streak = claimed and (d.streak or 1) or (keeps and (d.streak or 0) or 0),
              next = next, reward = (rewardFor(next)), waitMinutes = wait, total = d.total or 0 }
 end
 
-local function claim(source)
-    local id = charId(source)
+local function give(source, id, streak, p)
+    if p.money then return core:AddMoney(id, p.account, p.money, 'daily reward day ' .. streak) end
+    local ran, ok, err = pcall(GiveItem, source, p.item, p.count)
+    if not ran then return false, ok end
+    return ok, err
+end
+
+local function hand(source, id, streak, r)
+    local got, missing = {}, {}
+    for _, p in ipairs(partsOf(r)) do
+        local ok, err = give(source, id, streak, p)
+        if ok then
+            got[#got + 1] = p
+        else
+            p.reason = tostring(err or 'refused')
+            missing[#missing + 1] = p
+        end
+    end
+    return got, missing
+end
+
+local function claim(player)
+    local id = charId(player)
     if not id or not core:GetCharacter(id) then return false, 'no character loaded' end
-    if not since[source] then return false, 'join first' end
+    local source = type(player) == 'number' and player or sourceOf(id)
+    if not source or not since[source] then return false, 'the player must be online' end
     local s = status(source)
     if s.claimed then return false, 'already claimed today' end
     if s.waitMinutes > 0 then return false, ('be online %d more minute(s) first'):format(s.waitMinutes) end
@@ -84,20 +127,26 @@ local function claim(source)
     end)
     if not ok then return false, 'already claimed today' end
     r = rewardFor(streak)
-    if r.money and r.money > 0 then core:AddMoney(id, r.account == 'cash' and 'cash' or 'bank', r.money, 'daily reward day ' .. streak) end
-    for _, it in ipairs(r.items or {}) do
-        local give = native('GiveItem')
-        if give then pcall(give, source, it.name, it.count or 1) end
+    local got, missing = hand(source, id, streak, r)
+    log(('%s claimed the daily reward, day %d: %s'):format(nameOf(id), streak, textOf(got)))
+    if #missing > 0 then
+        local line = ('%s (%s) did not receive all of the daily reward, day %d: %s'):format(nameOf(id), id, streak, textOf(missing))
+        log(line)
+        print(line)
+        notify(source, ('Ask staff for the rest of your daily reward, it is in their log: %s'):format(textOf(missing)), 'error', 12)
     end
-    log(('%s claimed the daily reward, day %d: %s'):format(nameOf(id), streak, describe(r)))
     TriggerEvent('orp:dailyClaimed', id, streak, r)
-    return true, streak, r
+    return true, streak, r, missing, got
 end
 
 local function claimInChat(source)
-    local ok, streak, r = claim(source)
+    local ok, streak, _, missing, got = claim(source)
     if not ok then notify(source, 'Daily reward: ' .. tostring(streak), 'error'); return false end
-    notify(source, ('Daily reward, day %d in a row: %s'):format(streak, describe(r)), 'success')
+    if #got > 0 or #missing == 0 then
+        local items = false
+        for _, p in ipairs(got) do if p.item then items = true end end
+        notify(source, ('Daily reward, day %d in a row: %s%s'):format(streak, textOf(got), items and '. The items are at your feet.' or ''), 'success')
+    end
     local nextR = rewardFor(streak + 1)
     if nextR then reply(source, ('Tomorrow (day %d): %s. Miss a day and the streak starts again.'):format(streak + 1, describe(nextR))) end
     return true
@@ -141,7 +190,7 @@ end, { help = 'Shows your daily reward and lets you claim it' })
 
 RegisterCommand('streak', function(source)
     local s = status(source)
-    if not s then return end
+    if not s then return notify(source, 'Daily reward: no character loaded', 'error') end
     local d = GetPlayerData(charId(source), 'daily') or {}
     reply(source, ('Streak: %d day(s), best %d, claimed %d time(s). %s'):format(s.streak, d.best or 0, s.total,
         s.claimed and 'Today is claimed.' or ('Today: day %d, %s. /daily'):format(s.next, s.reward and describe(s.reward) or 'nothing')))
@@ -175,4 +224,7 @@ AddEventHandler('onResourceStart', function(name)
 end)
 
 exports('GetDailyStatus', status)
-exports('ClaimDaily', claim)
+exports('ClaimDaily', function(player)
+    local ok, streak, r, missing = claim(player)
+    return ok, streak, r, missing
+end)
