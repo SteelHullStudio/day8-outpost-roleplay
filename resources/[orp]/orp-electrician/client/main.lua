@@ -24,11 +24,26 @@ local function closePanel()
     if wasOpen then TriggerServerEvent('orp-electrician:closePanel') end
 end
 
+-- Item names as the player's own game shows them ("Electrical Parts"), each looked up once.
+local labels = {}
+local function itemLabel(name)
+    if type(name) ~= 'string' then return nil end
+    if labels[name] == nil then
+        local info = rawget(_G, 'GetItemInfo') and GetItemInfo(name)
+        labels[name] = info and info.label or name
+    end
+    return labels[name]
+end
+
 RegisterNetEvent('orp-electrician:showPanel', function(payload)
     if type(payload) ~= 'table' then return end
     -- an update that crossed closing the tablet must not open it again
     if payload.refresh and not isOpen then return end
     payload.action = 'show'
+    for _, f in pairs(payload.faults or {}) do f.repairItemLabel = itemLabel(f.repairItem) end
+    for _, r in pairs(payload.workshop or {}) do
+        for _, i in pairs(r.ingredients or {}) do i.label = i.label or itemLabel(i.item or i.name) end
+    end
     -- the page has the keyboard while it is open, so the game never sees the tablet's key: the page closes on it
     payload.key = panelKey
     SendNUIMessage(payload)

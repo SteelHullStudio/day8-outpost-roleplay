@@ -144,6 +144,7 @@
     const faults = list(state.faults);
     const orders = list(state.workOrders);
     const orderTypes = list(state.orderTypes);
+    const mine = (x) => x.status === 'claimed' && x.claimedBy === pl.charId;   // already yours: nothing left to claim
 
     let html = `<div class="grid-2">`;
 
@@ -155,12 +156,12 @@
         html += `<div class="row">
           <div class="row-main">
             <div class="row-title">#${esc(f.id)} ${esc(f.label)} <span class="badge ${f.status === 'claimed' ? 'badge-warn' : 'badge-bad'}">${esc(f.status)}</span></div>
-            <div class="row-sub">${esc(f.district)} &bull; Pay ${money(f.reward)}${f.repairItem ? ` &bull; Needs ${esc(f.repairItemCount)}x ${esc(f.repairItem)}` : ''}</div>
+            <div class="row-sub">${esc(f.district)} &bull; Pay ${money(f.reward)}${f.repairItem ? ` &bull; Needs ${esc(f.repairItemCount)}x ${esc(f.repairItemLabel || f.repairItem)}` : ''}</div>
             <div class="row-sub">${esc(f.description)}${f.claimedName ? ` &bull; Assigned: ${esc(f.claimedName)}` : ''}</div>
           </div>
           <div class="row-actions">
             ${f.pos ? `<button class="orp-btn orp-btn-ghost" data-act="waypoint" data-x="${f.pos.x}" data-y="${f.pos.y}" data-z="${f.pos.z}" data-label="${esc(f.label)}">GPS</button>` : ''}
-            ${pl.onDuty ? `<button class="orp-btn orp-btn-ghost" data-act="claimFault" data-id="${esc(f.id)}">Claim</button>` : ''}
+            ${pl.onDuty && !mine(f) ? `<button class="orp-btn orp-btn-ghost" data-act="claimFault" data-id="${esc(f.id)}">Claim</button>` : ''}
             ${pl.onDuty ? `<button class="orp-btn" data-act="repairFault" data-id="${esc(f.id)}">Repair</button>` : ''}
           </div>
         </div>`;
@@ -182,7 +183,7 @@
           </div>
           <div class="row-actions">
             ${o.pos ? `<button class="orp-btn orp-btn-ghost" data-act="waypoint" data-x="${o.pos.x}" data-y="${o.pos.y}" data-z="${o.pos.z}" data-label="Order #${esc(o.id)}">GPS</button>` : ''}
-            ${pl.onDuty ? `<button class="orp-btn orp-btn-ghost" data-act="claimOrder" data-id="${esc(o.id)}">Claim</button>` : ''}
+            ${pl.onDuty && !mine(o) ? `<button class="orp-btn orp-btn-ghost" data-act="claimOrder" data-id="${esc(o.id)}">Claim</button>` : ''}
             ${pl.onDuty ? `<button class="orp-btn" data-act="completeOrder" data-id="${esc(o.id)}" data-fee="${esc(o.fee)}">Complete</button>` : ''}
             ${canCancel ? `<button class="orp-btn orp-btn-ghost" data-act="cancelOrder" data-id="${esc(o.id)}">Cancel</button>` : ''}
           </div>
@@ -217,7 +218,7 @@
     } else {
       for (const r of recipes) {
         const ings = list(r.ingredients).map((i) =>
-          `<span class="ing-pill ${i.have >= i.need ? 'ok' : 'miss'}">${esc(i.item)}: ${esc(i.have)}/${esc(i.need)}</span>`
+          `<span class="ing-pill ${i.have >= i.need ? 'ok' : 'miss'}">${esc(i.label || i.item)}: ${esc(i.have)}/${esc(i.need)}</span>`
         ).join('');
         html += `<div class="row">
           <div class="row-main">

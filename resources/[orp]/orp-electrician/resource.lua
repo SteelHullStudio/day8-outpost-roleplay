@@ -1,5 +1,5 @@
 name 'orp-electrician'
-version '0.2.9'
+version '0.2.10'
 author 'Steel Hull Studio'
 description 'Electrician job, city power grid, substations, live faults, electrical workshop, citizen work orders, property breaker tiers, and grid monitor NUI'
 game_version '3.5'
