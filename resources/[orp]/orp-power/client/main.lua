@@ -11,17 +11,10 @@ local function text(k) return type(Config.Text) == 'table' and Config.Text[k] or
 
 local function keyOf(p) return ('%d_%d_%d'):format(math.floor(p.x), math.floor(p.y), math.floor(p.z)) end
 
-local function myPos()
-    local ped, coords = rawget(_G, 'PlayerPedId'), rawget(_G, 'GetEntityCoords')
-    if not ped or not coords then return nil end
-    local ok, pos = pcall(coords, ped())
-    return ok and type(pos) == 'table' and pos or nil
-end
-
 local function setHolding(on)
     if not TOOL or on == holding then return end
     holding = on
-    near, nearAt = {}, on and myPos() or nil
+    near, nearAt = {}, nil
     TriggerServerEvent('orp-power:holding', on)
 end
 
@@ -29,19 +22,24 @@ local function isTool(state) return type(state) == 'table' and state.name == TOO
 
 if TOOL then
     AddEventHandler('activeItemChanged', function(state) setHolding(isTool(state)) end)
-    -- the server's list of the power blocks around (ToolReach); walking on, a new one halfway
+    -- the server's list of the power blocks around (ToolReach); walking on, a new one halfway. The first location
+    -- after taking the tool marks where the list was made.
     RegisterNetEvent('orp-power:near', function(keys)
         near = {}
         if not holding then return end
         for _, k in ipairs(type(keys) == 'table' and keys or {}) do near[k] = true end
     end)
-    AddEventHandler('playerLocationChanged', function()
+    AddEventHandler('playerLocationChanged', function(l)
         if not holding then return end
-        local pos = myPos()
-        if not pos then return end
+        local pos = type(l) == 'table' and l.pos or nil
+        if type(pos) ~= 'table' or type(pos.x) ~= 'number' or type(pos.z) ~= 'number' then return end
+        if not nearAt then
+            nearAt = { x = pos.x, z = pos.z }
+            return
+        end
         local half = (tonumber(Config.ToolReach) or 24) / 2
-        if not nearAt or (pos.x - nearAt.x) ^ 2 + (pos.z - nearAt.z) ^ 2 > half * half then
-            nearAt = pos
+        if (pos.x - nearAt.x) ^ 2 + (pos.z - nearAt.z) ^ 2 > half * half then
+            nearAt = { x = pos.x, z = pos.z }
             TriggerServerEvent('orp-power:nearAgain')
         end
     end)

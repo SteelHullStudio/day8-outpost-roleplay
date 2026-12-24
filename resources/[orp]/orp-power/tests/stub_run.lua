@@ -196,8 +196,6 @@ local function newClient(cfg)
         AddBlockTarget = function(_, block, opt) C.targets[block] = opt return true end,
         AddGlobalBlockOption = function(_, opt) C.global[opt.id] = opt return true end,
     } }
-    E.PlayerPedId = function() return 1 end
-    E.GetEntityCoords = function() return C.pos or { x = 0, y = 60, z = 0 } end
     E._G = E
     E.SetNuiFocus = function(on) C.focus = on end
     E.SendNUIMessage = function(m) C.page[#C.page + 1] = deepcopy(m) end
@@ -624,6 +622,14 @@ do
     local n = #C.toServer
     C.fire('activeItemChanged', { name = 'meleeToolWireTool', slot = 1, durability = 0.9 })
     check(#C.toServer == n, 'client: wear on the same tool tells the server nothing')
+    local function walk(x) C.fire('playerLocationChanged', { pos = { x = x, y = 60, z = 0 }, heading = 90 }) end
+    walk(0); walk(5)
+    check(#C.toServer == n, 'client: walking a few metres with the tool asks nothing')
+    walk(13)
+    check(#C.toServer == n + 1 and C.toServer[#C.toServer].name == 'orp-power:nearAgain', 'client: past half the reach it asks for the blocks around again')
+    walk(20)
+    check(#C.toServer == n + 1, 'client: and again only half the reach further')
+    n = #C.toServer
     C.fire('activeItemChanged', nil)
     last = C.toServer[#C.toServer] or { args = {} }
     check(last.args[1] == false and settings.canInteract(lamp) == false and relay.canInteract() == false, 'client: put away, the options are gone')
