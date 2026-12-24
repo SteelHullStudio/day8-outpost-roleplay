@@ -33,7 +33,7 @@ local function watchWaypoint()
         while waypoint do
             local pos = GetEntityCoords(PlayerPedId())
             if pos then checkWaypoint(pos) end
-            Wait(500)
+            Wait(150)   -- 6 m at 140 km/h: one that lies beside the road is not driven past unseen
         end
         watching = false
     end)
