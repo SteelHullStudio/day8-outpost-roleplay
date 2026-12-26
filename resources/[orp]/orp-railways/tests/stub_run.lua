@@ -429,6 +429,10 @@ test('damage', function()
     check(H[101] == 4500, 'damage: wear goes off the health of d8-rails')
     R.applyTrainWear(10, 500, 'distance')
     check(H[101] == 1, 'damage: wear alone sets nothing on fire')
+    H[101] = 0
+    R.applyTrainWear(10, 10, 'distance')
+    check(H[101] == 0, 'damage: a burnt out locomotive that is towed stays a wreck')
+    H[101] = 1
     fire('d8-rails:trainDamaged', 10, 1, 4000, 300, 5000, 'block', 3)
     fire('d8-rails:trainDisabled', 10, 1)
     fire('d8-rails:trainDisabled', 10, 1)

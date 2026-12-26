@@ -628,8 +628,10 @@ function Railways.applyTrainWear(trainId, amount, reason)
         if c.loco and c.id then
             local ld = Railways.locoDef(c.type)
             local scale = (reason == 'distance' and ld and tonumber(ld.wearScale)) or 1.0
-            local v = math.max(0.0, (Railways.carCondition[c.id] or 100.0) - amount * scale)
-            Railways.carCondition[c.id] = v
+            local now = Railways.carCondition[c.id] or 100.0
+            local v = math.max(0.0, now - amount * scale)
+            -- a burnt out one is towed along: it has nothing left to wear, and any health given to it would undo the wreck
+            if now > 0 then Railways.carCondition[c.id] = v end
             nextCond = math.min(nextCond or v, v)
         end
     end
