@@ -619,6 +619,8 @@ end
 
 function Railways.applyTrainWear(trainId, amount, reason)
     if not trainId or (amount or 0) <= 0 then return end
+    -- d8-rails already took what a blow costs off the same health
+    if reason ~= 'distance' and Railways.d8Health() then return Railways.saveConditions(trainId) end
     local cur = Railways.trainCondition[trainId]
     if cur == nil then cur = 100.0 end
     local live, nextCond = GetTrain(trainId), nil
@@ -642,7 +644,7 @@ function Railways.applyTrainWear(trainId, amount, reason)
         if drv and cur > breakAt then
             Railways.notify(drv, ('Train #%d broke down (%.0f%% condition)! Repair at a depot.'):format(trainId, nextCond), 'error')
         end
-        if Railways.broadcastDispatchAlert then
+        if cur > breakAt and Railways.broadcastDispatchAlert then
             Railways.broadcastDispatchAlert(('Train #%d mechanical breakdown (%s, %.0f%%).'):format(trainId, tostring(reason or 'wear'), nextCond))
         end
     elseif nextCond <= warnAt and cur > warnAt and drv then

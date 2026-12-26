@@ -117,7 +117,7 @@ local function loadFullServer()
     S.FindTrack = function(pos) return pos end
     S.AddTrackMarker = function() return 1 end
     S.GetTrackPieces = function() return {} end
-    local exp = {}
+    local exp, health = {}, {}
     S.exports = setmetatable({}, {
         __call = function(_, name, fn) exp[name] = fn end,
         __index = function(_, name)
@@ -186,6 +186,9 @@ local function loadFullServer()
                         end
                         return true
                     end,
+                    IsTrainDamageOn = function() return health.on end,
+                    GetTrainHealth = function(_, tid, i) local c = trains[tid] and trains[tid].cars[i or 1] if not c then return nil end return health[c.id] or 5000, 5000 end,
+                    SetTrainHealth = function(_, tid, v, i) health[trains[tid].cars[i or 1].id] = v return true end,
                     GetStations = function() return {} end,
                     GetWorldRailway = function() return nil end,
                 }
@@ -193,12 +196,12 @@ local function loadFullServer()
             return nil
         end,
     })
-    for _, file in ipairs({ '/shared/targets.lua', '/server/state.lua', '/server/depots.lua', '/server/contracts.lua', '/server/dispatch.lua', '/server/main.lua' }) do
+    for _, file in ipairs({ '/shared/targets.lua', '/server/state.lua', '/server/depots.lua', '/server/contracts.lua', '/server/dispatch.lua', '/server/breakdowns.lua', '/server/main.lua' }) do
         local f = assert(loadfile(dir .. file))
         setfenv(f, S)
         f()
     end
-    return { S = S, R = S.Railways, bank = bank, society = society, trains = trains, storage = storage, events = events, net = net, cmds = cmds, notes = notes, exp = exp }
+    return { S = S, R = S.Railways, bank = bank, society = society, trains = trains, storage = storage, events = events, net = net, cmds = cmds, notes = notes, exp = exp, health = health, players = players }
 end
 
 test('keys', function()
@@ -409,6 +412,52 @@ test('fleet, escort convoys, crew pay, tickets and dispatch controls', function(
 
     local okStop = R.remoteEmergencyStop(1, tid)
     check(okStop == true and E.trains[tid].lastCtrl and E.trains[tid].lastCtrl.handbrake == true, 'dispatch: dispatcher triggered emergency stop')
+end)
+
+test('damage', function()
+    local E = loadFullServer()
+    local R, H = E.R, E.health
+    local function fire(name, ...) for _, fn in ipairs(E.events[name] or {}) do fn(...) end end
+    E.trains[10] = { id = 10, cars = { { id = 101, index = 1, type = 'shunter', loco = true }, { id = 102, index = 2, type = 'boxcar' } }, front = { x = 5000, y = 60, z = 5000 }, speedKmh = 0, driver = 3 }
+    R.applyTrainWear(10, 10, 'collision')
+    check(math.abs(R.trainCondition[10] - 90) < 0.01 and H[101] == nil, 'damage: with damage off in d8-rails the condition is kept here, as before')
+    H.on = true
+    check(R.trainCondition[10] == 100, 'damage: else it is the health of d8-rails')
+    R.applyTrainWear(10, 10, 'collision')
+    check(R.trainCondition[10] == 100, 'damage: a blow is not counted twice')
+    R.applyTrainWear(10, 10, 'distance')
+    check(H[101] == 4500, 'damage: wear goes off the health of d8-rails')
+    R.applyTrainWear(10, 500, 'distance')
+    check(H[101] == 1, 'damage: wear alone sets nothing on fire')
+    fire('d8-rails:trainDamaged', 10, 1, 4000, 300, 5000, 'block', 3)
+    fire('d8-rails:trainDisabled', 10, 1)
+    fire('d8-rails:trainDisabled', 10, 1)
+    local calls = E.exp.GetBreakdowns()
+    check(#calls == 1 and calls[1].trainId == 10 and not calls[1].wreck, 'breakdown: one call, once')
+    E.trains[11] = { id = 11, cars = { { id = 111, type = 'shunter', loco = true } }, front = { x = 5100, y = 60, z = 5000 }, speedKmh = 0, driver = 1 }
+    H[101] = 1000
+    local bob, charlie = E.bank['102'], E.bank['103']
+    fire('d8-rails:trainRepaired', 10, 1, 1000, 5000, 2, 750)
+    check(#E.exp.GetBreakdowns() == 1 and E.bank['102'] == bob, 'breakdown: not done yet, not paid yet')
+    H[101] = 2000
+    fire('d8-rails:trainRepaired', 10, 1, 2000, 5000, 2, 1000)
+    local paid = E.bank['102'] - bob
+    check(#E.exp.GetBreakdowns() == 0 and paid == 250 + 35 * 10 + 75, 'breakdown: the mechanic is paid, with a train that waited (' .. paid .. ')')
+    check(E.bank['103'] == charlie - math.floor(paid * 0.25), 'breakdown: who ran into something pays a quarter')
+    fire('d8-rails:trainDamaged', 10, 1, 4000, 0, 5000, 'zombie', 3)
+    fire('d8-rails:trainDestroyed', 10, 1, 3)
+    charlie = E.bank['103']
+    E.trains[10].driver = 2 bob = E.bank['102']
+    R.checkBreakdowns()
+    check(#E.exp.GetBreakdowns() == 1, 'breakdown: a wreck stays open')
+    E.trains[10].front = E.S.Config.Depots[1].repairPos or E.S.Config.Depots[1].pos or E.players[1].position
+    local bay = R.nearRepairBay(E.trains[10].front)
+    R.checkBreakdowns()
+    check(bay and #E.exp.GetBreakdowns() == 0 and E.bank['102'] == bob + 700 + 400 + 75, 'breakdown: towed to the depot, with the bonus for a wreck and a train that waited')
+    check(E.bank['103'] == charlie, 'breakdown: who did nothing wrong pays nothing')
+    E.S.Config.Breakdowns.Enabled = false
+    fire('d8-rails:trainDisabled', 10, 1)
+    check(#E.exp.GetBreakdowns() == 0, 'breakdown: switched off, no calls')
 end)
 
 print(('%d passed, %d failed'):format(passes, failures))

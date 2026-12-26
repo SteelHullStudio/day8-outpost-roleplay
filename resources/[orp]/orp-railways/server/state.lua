@@ -21,7 +21,45 @@ Railways = {
     alertCooldown = {},
 }
 
-Railways.carCondition = {}
+-- The condition of a locomotive in percent, by the id of its car. There is one truth: where d8-rails keeps the health of its
+-- trains (Config.Damage there) this is that health; with an older d8-rails, or with damage off, it is kept here.
+local ownCondition, carWhere = {}, {}
+
+-- The train a car is in and its number there; nil when it is gone.
+function Railways.carTrain(carId)
+    local w = carWhere[carId]
+    local live = w and GetTrain(w[1])
+    if live and live.cars and live.cars[w[2]] and live.cars[w[2]].id == carId then return w[1], w[2] end
+    carWhere = {}
+    for _, tid in ipairs(GetTrains() or {}) do
+        local t = GetTrain(tid)
+        for i, c in ipairs(t and t.cars or {}) do if c.id then carWhere[c.id] = { tid, i } end end
+    end
+    w = carWhere[carId]
+    if w then return w[1], w[2] end
+    return nil
+end
+
+function Railways.d8Health() return Railways.d8Call('IsTrainDamageOn') == true end
+
+Railways.carCondition = setmetatable({}, {
+    __index = function(_, carId)
+        if not Railways.d8Health() then return ownCondition[carId] end
+        local tid, index = Railways.carTrain(carId)
+        if not tid then return nil end
+        local health, most = Railways.d8Call('GetTrainHealth', tid, index)
+        return type(health) == 'number' and health / math.max(1, most or 1) * 100 or ownCondition[carId]
+    end,
+    __newindex = function(_, carId, value)
+        ownCondition[carId] = value
+        if value == nil or not Railways.d8Health() then return end
+        local tid, index = Railways.carTrain(carId)
+        local _, most = Railways.d8Call('GetTrainHealth', tid or -1, index)
+        -- wear alone never sets a train on fire
+        if tid and type(most) == 'number' then Railways.d8Call('SetTrainHealth', tid, math.max(1, most * value / 100), index) end
+    end,
+})
+local seenCar = {} -- the cars whose condition was taken over from the fleet
 
 local DEFAULT_LOCOS = {
     { type = 'shunter',     label = 'Diesel Shunter',        price = 12000, maxFuel = 1000, startFuel = 500, minGrade = 0, wearScale = 1.00 },
@@ -231,7 +269,11 @@ function Railways.syncFleet()
                 rec.units[#rec.units + 1] = unit.id
                 Railways.activeTrains[tid] = rec
                 for _, c in ipairs(here.cars) do
-                    if c.loco and c.id and Railways.carCondition[c.id] == nil then Railways.carCondition[c.id] = unit.condition or 100.0 end
+                    if c.loco and c.id and not seenCar[c.id] then
+                        seenCar[c.id] = true
+                        local now = Railways.carCondition[c.id]
+                        if now == nil or now >= 100 and (unit.condition or 100.0) < 100 then Railways.carCondition[c.id] = unit.condition or 100.0 end
+                    end
                 end
             end
         end

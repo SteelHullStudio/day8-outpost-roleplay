@@ -290,6 +290,25 @@ Config = {
         RepairRange = 30.0,
     },
 
+    -- Calls for a locomotive with a dead engine or a burnt-out one. This needs a d8-rails with damage to trains
+    -- (Config.Damage there): the condition above is then that same health, and what a collision costs is set there.
+    Breakdowns = {
+        Enabled = true,
+        -- a repair on the spot pays RepairPay and PayPerPercent for every percent; the call is over at DoneAtPercent
+        RepairPay = 250,
+        PayPerPercent = 10,
+        DoneAtPercent = 30,
+        -- towing it to a depot, and what a burnt-out one pays on top
+        TowPay = 700,
+        WreckBonus = 400,
+        -- on top for every train that stands waiting within WaitingRadius metres
+        PerWaiting = 75,
+        WaitingRadius = 500,
+        -- the share of the pay that the driver who ran into something has to bear; the company insures the rest
+        CarelessPercent = 25,
+        ExpireMinutes = 60,
+    },
+
     -- Co-op crew, escort gunners, and passenger ticket settings.
     Crew = {
         -- Extra payout paid directly to each player manning a gunwagon/cannonwagon turret when a run settles.

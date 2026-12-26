@@ -10,4 +10,4 @@ files { 'html/index.html', 'html/orp.css', 'html/style.css', 'html/app.js', 'htm
 dependencies { 'd8-rails', 'orp-core', 'orp-ui' }
 shared_scripts { 'shared/*.lua' }
 client_scripts { 'client/*.lua' }
-server_scripts { 'server/state.lua', 'server/depots.lua', 'server/contracts.lua', 'server/dispatch.lua', 'server/main.lua' }
+server_scripts { 'server/state.lua', 'server/depots.lua', 'server/contracts.lua', 'server/dispatch.lua', 'server/breakdowns.lua', 'server/main.lua' }
