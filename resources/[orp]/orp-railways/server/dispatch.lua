@@ -20,8 +20,6 @@ function Railways.initConfiguredBarriers()
     end
 end
 
--- d8-rails keeps barriers after this resource stops and the next start spawns the configured ones again: take
--- ours (and the station markers) away on stop so an ensure does not double them.
 AddEventHandler('onResourceStop', function(name)
     if name ~= GetCurrentResourceName() then return end
     for _, rec in pairs(Railways.barriers) do
@@ -106,6 +104,40 @@ function Railways.remoteToggleBarrier(source, key, closed)
     return true, ('%s %s.'):format(rec.name, wantClosed and 'closed' or 'opened')
 end
 
+function Railways.remoteRerailTrain(source, trainId)
+    if not Railways.isDispatcher(source) then
+        return false, 'dispatcher permissions required'
+    end
+    local tid = tonumber(trainId)
+    local live = tid and GetTrain(tid)
+    if not live then return false, 'train not found' end
+    if not live.derailed then return false, 'train #' .. tostring(tid) .. ' is not derailed' end
+    local ok = RerailTrain(tid)
+    if not ok then return false, 'failed to rerail train #' .. tostring(tid) end
+    local drv = Railways.d8Call('GetTrainDriver', tid)
+    if drv then
+        Railways.notify(drv, ('Dispatch rerailed Train #%d.'):format(tid), 'success')
+    end
+    Railways.log('job', ('Dispatcher %s rerailed Train #%d'):format(Railways.nameOf(Railways.charId(source)), tid))
+    return true, ('Rerailed Train #%d.'):format(tid)
+end
+
+function Railways.remoteEmergencyStop(source, trainId)
+    if not Railways.isDispatcher(source) then
+        return false, 'dispatcher permissions required'
+    end
+    local tid = tonumber(trainId)
+    local live = tid and GetTrain(tid)
+    if not live then return false, 'train not found' end
+    SetTrainControl(tid, { throttle = 0, brake = 1, handbrake = true, cruiseKmh = false })
+    local drv = Railways.d8Call('GetTrainDriver', tid)
+    if drv then
+        Railways.notify(drv, ('EMERGENCY STOP ordered by Rail Dispatch on Train #%d!'):format(tid), 'error')
+    end
+    Railways.log('job', ('Dispatcher %s triggered emergency stop on Train #%d'):format(Railways.nameOf(Railways.charId(source)), tid))
+    return true, ('Emergency brake applied to Train #%d.'):format(tid)
+end
+
 function Railways.broadcastDispatchAlert(message, senderSource)
     local text = tostring(message or ''):gsub('%c', ' '):sub(1, 160)
     if text == '' then return false, 'alert message is empty' end
@@ -137,6 +169,20 @@ function Railways.broadcastDispatchAlert(message, senderSource)
     return true, ('Sent alert to %d on-duty staff.'):format(#recipients)
 end
 
+local function assignmentLabelForTrain(tid)
+    for _, c in pairs(Railways.contracts) do
+        if c.status == 'active' and c.trainId == tid then
+            return ('Freight #%d -> %s'):format(c.id, c.destinationLabel or c.destination)
+        end
+    end
+    for _, rt in pairs(Railways.driverRoutes) do
+        if rt.trainId == tid then
+            return ('Route: %s (%d/%d)'):format(rt.label, rt.legIndex or 1, #(rt.stations or {}))
+        end
+    end
+    return nil
+end
+
 function Railways.buildPanelPayload(source, tab)
     local id = Railways.charId(source)
     local job = Railways.getJob(source)
@@ -145,7 +191,8 @@ function Railways.buildPanelPayload(source, tab)
     local isDisp = Railways.isDispatcher(source)
 
     local drvLicCfg = Config.Licenses and Config.Licenses.Driver or { id = 'rail_driver', label = 'Train driver licence', cost = 1500 }
-    local dispLicCfg = Config.Licenses and Config.Licenses.Dispatcher or { id = 'rail_dispatcher', label = 'Rail dispatcher licence', cost = 3500 }
+    local escLicCfg = Config.Licenses and Config.Licenses.Escort or { id = 'rail_escort', label = 'Armored rail escort permit', cost = 2500, minGrade = 2 }
+    local dispLicCfg = Config.Licenses and Config.Licenses.Dispatcher or { id = 'rail_dispatcher', label = 'Rail dispatcher licence', cost = 3500, minGrade = 2 }
 
     local depotsOut = {}
     for _, d in ipairs(Config.Depots or {}) do
@@ -188,7 +235,9 @@ function Railways.buildPanelPayload(source, tab)
                 id = u.id,
                 depotId = u.depotId,
                 label = u.label,
-                carts = math.max(0, #u.consist - 1),
+                consist = u.consist,
+                summary = Railways.consistSummary(u.consist),
+                carts = math.max(0, #(u.consist or {}) - 1),
                 fuel = math.floor(liveFuel),
                 maxFuel = math.floor(liveMaxFuel),
                 condition = math.floor(liveCond),
@@ -204,15 +253,20 @@ function Railways.buildPanelPayload(source, tab)
         if st then
             local drvSrc = st.driver or Railways.d8Call('GetTrainDriver', tid)
             local drvName = drvSrc and Railways.nameOf(Railways.charId(drvSrc)) or nil
+            local gunners, passengers = Railways.getTrainCrew(tid)
             trainsOut[#trainsOut + 1] = {
                 id = tid,
                 speedKmh = math.floor(math.abs(st.speedKmh or 0) + 0.5),
                 cars = st.cars and #st.cars or 1,
+                summary = Railways.consistSummary(st.cars),
                 fuel = math.floor(st.fuel or 0),
                 maxFuel = math.floor(st.maxFuel or 1000),
                 condition = math.floor(Railways.trainCondition[tid] or 100),
                 derailed = st.derailed == true,
                 driver = drvName,
+                gunners = #gunners,
+                passengers = #passengers,
+                assignment = assignmentLabelForTrain(tid),
                 x = st.front and math.floor(st.front.x) or 0,
                 z = st.front and math.floor(st.front.z) or 0,
             }
@@ -260,9 +314,14 @@ function Railways.buildPanelPayload(source, tab)
     local p = GetPlayer(source)
     local nearPump = p and p.position and (Railways.nearFuelPump(p.position) ~= nil) or false
     local nearRepair = p and p.position and (Railways.nearRepairBay(p.position) ~= nil) or false
+    local stats = Railways.getStats(id)
+    local now = os.time()
+    local tkt = id and Railways.tickets[id]
+    local ticketLeft = (tkt and tkt.expiresAt and tkt.expiresAt > now) and math.ceil((tkt.expiresAt - now) / 60) or 0
 
     return {
         tab = tab or (isDisp and 'dispatch' or 'contracts'),
+        now = now,
         currency = Config.Currency or '$',
         player = {
             name = Railways.nameOf(id),
@@ -274,27 +333,37 @@ function Railways.buildPanelPayload(source, tab)
             onDuty = onDuty,
             isDispatcher = isDisp,
             hasDriverLicense = Railways.hasLicense(source, drvLicCfg.id),
+            hasEscortLicense = Railways.hasLicense(source, escLicCfg.id),
             hasDispatcherLicense = Railways.hasLicense(source, dispLicCfg.id),
             nearestTrainId = nearestTid,
             nearFuelPump = nearPump,
             nearRepairBay = nearRepair,
+            ticketMinutesLeft = ticketLeft,
+            streakBonusPct = Railways.streakBonusPercent(id),
         },
+        stats = stats,
         licenses = {
             driver = { label = drvLicCfg.label, cost = drvLicCfg.cost or 1500 },
+            escort = { label = escLicCfg.label, cost = escLicCfg.cost or 2500, minGrade = escLicCfg.minGrade or 2 },
             dispatcher = { label = dispLicCfg.label, cost = dispLicCfg.cost or 3500, minGrade = dispLicCfg.minGrade or 2 },
+        },
+        catalog = {
+            locomotives = Railways.locoCatalog(),
+            wagons = Railways.wagonCatalog(),
         },
         prices = {
             shunter = (Config.RollingStock and Config.RollingStock.ShunterPrice) or 12000,
             minecart = (Config.RollingStock and Config.RollingStock.MineCartPrice) or 2500,
-            maxCarts = (Config.RollingStock and Config.RollingStock.MaxCartsPerTrain) or 5,
+            maxCarts = (Config.RollingStock and Config.RollingStock.MaxCartsPerTrain) or 8,
             fuelPerUnit = (Config.Fuel and Config.Fuel.PricePerUnit) or 2,
             repairPerPct = (Config.Maintenance and Config.Maintenance.RepairCostPerPercent) or 35,
+            ticketPrice = (Config.Crew and Config.Crew.TicketPrice) or 75,
         },
         contracts = Railways.getPublicContracts(),
         activeContract = Railways.getActiveContractForDriver(id),
         activeRoute = Railways.driverRoutes[id],
         routes = Config.Routes or {},
-        stations = Config.Stations or {},
+        stations = Railways.allStations(),
         depots = depotsOut,
         fleet = myFleet,
         trains = trainsOut,

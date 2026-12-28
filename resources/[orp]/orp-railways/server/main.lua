@@ -74,13 +74,13 @@ local function registerInteractionsAndBlips()
         end
     end
 
-    for _, st in ipairs(Config.Stations or {}) do
+    for _, st in ipairs(Railways.allStations()) do
         local bp = st.boardPos or st.pos
         if bp then
             AddInteraction('orpr:station:' .. st.id, {
                 pos = { x = bp.x, y = bp.y + 1.0, z = bp.z },
                 radius = 3.5,
-                text = 'Press {key} for ' .. st.label .. ' Freight Board',
+                text = 'Press {key} for ' .. st.label .. ' Station Board',
                 cooldownMs = 800,
             })
             if Config.Blips and addBlip then
@@ -104,10 +104,9 @@ end
 
 CreateThread(function()
     Wait(250)
-    -- d8-rails puts a long railway back in more than one tick; stations and barriers need all of it (30 s at most)
     for _ = 1, 120 do
         local ok, ready = pcall(function() return exports['d8-rails']:IsReady() end)
-        if not ok or ready ~= false then break end -- not ok: a d8-rails from before this export
+        if not ok or ready ~= false then break end
         Wait(250)
     end
     Railways.loadAll()
@@ -144,7 +143,7 @@ end)
 AddEventHandler('trainArrived', function(trainId, markerId, name)
     local stationId = Railways.stationByMarker[markerId]
     if not stationId and type(name) == 'string' then
-        for _, st in ipairs(Config.Stations or {}) do
+        for _, st in ipairs(Railways.allStations()) do
             if st.label == name or st.id == name then
                 stationId = st.id
                 break
@@ -158,7 +157,6 @@ end)
 
 AddEventHandler('trainCollided', function(trainId, other, kmh)
     local speed = math.abs(tonumber(kmh) or 0)
-    -- cars pushed together at this speed couple: that is work, not damage
     if speed <= ((Config.Maintenance and Config.Maintenance.CouplingSpeedKmh) or 8) then return end
     local perKmh = (Config.Maintenance and Config.Maintenance.CollisionWearPerKmh) or 1.2
     Railways.applyTrainWear(trainId, speed * perKmh, 'collision')
@@ -191,12 +189,28 @@ AddEventHandler('d8-rails:driverEntered', function(source, trainId)
     end
 end)
 
+AddEventHandler('d8-rails:passengerEntered', function(source, trainId, carIndex)
+    Railways.setCrewMember(trainId, 'passenger', source, true, carIndex)
+end)
+
+AddEventHandler('d8-rails:passengerExited', function(source, trainId)
+    Railways.setCrewMember(trainId, 'passenger', source, false)
+end)
+
+AddEventHandler('d8-rails:gunnerEntered', function(source, trainId, carIndex)
+    Railways.setCrewMember(trainId, 'gunner', source, true, carIndex)
+end)
+
+AddEventHandler('d8-rails:gunnerExited', function(source, trainId)
+    Railways.setCrewMember(trainId, 'gunner', source, false)
+end)
+
 AddEventHandler('d8-rails:trainDeleted', function(trainId)
     Railways.trainLastPos[trainId] = nil
+    Railways.trainCrew[trainId] = nil
     Railways.syncFleet()
 end)
 
--- Trains that join or split: every unit, contract and route follows its cars. Next tick, when d8-rails is done too.
 local function trainsChanged(a, b)
     Railways.trainLastPos[a], Railways.trainLastPos[b] = nil, nil
     CreateThread(function()
@@ -212,6 +226,7 @@ AddEventHandler('playerDropped', function(player)
     if player and player.source then
         Railways.panelOpen[player.source] = nil
         Railways.alertCooldown[player.source] = nil
+        Railways.clearCrewForPlayer(player.source)
     end
 end)
 
@@ -223,11 +238,11 @@ AddEventHandler('interactionPressed', function(player, id)
     if depotId then
         local d = Railways.getDepot(depotId)
         if not openContextMenu(src, d and d.label or 'Rail Depot', 'Depot office & rolling stock', {
-            { label = 'Open Depot & Fleet Panel', description = 'Rent/buy slots, spawn or store trains, manage consists', command = 'railpanel depot' },
+            { label = 'Open Depot & Fleet Panel', description = 'Rent/buy slots, build consists, spawn or store trains', command = 'railpanel depot' },
             { label = 'Toggle Railways Duty', description = 'Clock on or off duty', command = 'railduty' },
             { label = 'Refuel Nearest Locomotive', description = 'Paid refuel at depot pump', command = 'railrefuel' },
             { label = 'Service & Repair Locomotive', description = 'Restore locomotive condition to 100%', command = 'railrepair' },
-            { label = 'Open Licences', description = 'Purchase driver or dispatcher licence', command = 'railpanel licences' },
+            { label = 'Open Licences & Career', description = 'Driver, escort permit, dispatcher licence & stats', command = 'railpanel licences' },
         }) then
             sendPanel(src, 'depot')
         end
@@ -237,10 +252,11 @@ AddEventHandler('interactionPressed', function(player, id)
     local stationId = id:match('^orpr:station:(.+)$')
     if stationId then
         local st = Railways.getStation(stationId)
-        if not openContextMenu(src, st and st.label or 'Station Board', 'Freight contracts & timetable', {
-            { label = 'Open Freight Board', description = 'Browse contracts and scheduled routes', command = 'railpanel contracts' },
-            { label = 'Unload / Deliver Freight', description = 'Settle active contract or route stop here', command = 'raildeliver' },
-            { label = 'Open Dispatch Console', description = 'Live traffic, switches and barriers (dispatchers)', command = 'raildispatch' },
+        if not openContextMenu(src, st and st.label or 'Station Board', 'Freight, passenger service & timetable', {
+            { label = 'Open Freight & Routes Board', description = 'Browse contracts, armed convoys and scheduled routes', command = 'railpanel contracts' },
+            { label = 'Buy Passenger Rail Ticket', description = 'Ride passenger coaches and railbuses across the network', command = 'railticket' },
+            { label = 'Unload / Check-In Stop', description = 'Settle active contract or route stop here', command = 'raildeliver' },
+            { label = 'Open Dispatch Console', description = 'Live traffic, switches, barriers, rerail & alerts', command = 'raildispatch' },
         }) then
             sendPanel(src, 'contracts')
         end
@@ -267,7 +283,6 @@ RegisterNetEvent('orp-railways:openPanel', {
     args = { 'string?' },
 }, function(tab)
     local source = source
-    -- the dispatch console (also from its key) needs a dispatcher, as /raildispatch does
     if tab == 'dispatch' and not Railways.isDispatcher(source) then
         Railways.notify(source, 'Dispatcher clearance required.', 'error')
         return
@@ -297,6 +312,10 @@ RegisterNetEvent('orp-railways:targetAction', {
     elseif kind == 'board' then
         sendPanel(source, 'contracts')
     elseif kind == 'dispatch' then
+        if not Railways.isDispatcher(source) then
+            Railways.notify(source, 'Dispatcher clearance required.', 'error')
+            return
+        end
         sendPanel(source, 'dispatch')
     end
 end)
@@ -332,6 +351,9 @@ RegisterNetEvent('orp-railways:action', {
     elseif action == 'cancelRoute' then
         ok, msg = Railways.cancelScheduledRoute(source)
         nextTab = 'contracts'
+    elseif action == 'buyTicket' then
+        ok, msg = Railways.buyPassengerTicket(source)
+        nextTab = 'contracts'
     elseif action == 'rentDepot' then
         ok, msg = Railways.rentOrBuyDepotSlot(source, data.depotId, 'rent')
         nextTab = 'depot'
@@ -342,13 +364,16 @@ RegisterNetEvent('orp-railways:action', {
         ok, msg = Railways.releaseDepotSlot(source, data.depotId)
         nextTab = 'depot'
     elseif action == 'buyConsist' then
-        ok, msg = Railways.buyTrainConsist(source, data.depotId, data.carts, data.label)
+        ok, msg = Railways.buyTrainConsist(source, data.depotId, data.carts, data.label, data.locoType, data.wagonType)
         nextTab = 'depot'
-    elseif action == 'addCart' then
-        ok, msg = Railways.modifyConsistCarts(source, data.fleetId, 1)
+    elseif action == 'addCart' or action == 'addWagon' then
+        ok, msg = Railways.modifyConsistCarts(source, data.fleetId, 1, data.wagonType)
         nextTab = 'depot'
-    elseif action == 'removeCart' then
+    elseif action == 'removeCart' or action == 'removeWagon' then
         ok, msg = Railways.modifyConsistCarts(source, data.fleetId, -1)
+        nextTab = 'depot'
+    elseif action == 'sellConsist' then
+        ok, msg = Railways.sellConsist(source, data.fleetId)
         nextTab = 'depot'
     elseif action == 'spawnTrain' then
         ok, msg = Railways.spawnFleetTrain(source, data.fleetId)
@@ -371,6 +396,12 @@ RegisterNetEvent('orp-railways:action', {
     elseif action == 'toggleBarrier' then
         ok, msg = Railways.remoteToggleBarrier(source, data.key, data.closed)
         nextTab = 'dispatch'
+    elseif action == 'rerailTrain' then
+        ok, msg = Railways.remoteRerailTrain(source, data.trainId)
+        nextTab = 'dispatch'
+    elseif action == 'emergencyStop' then
+        ok, msg = Railways.remoteEmergencyStop(source, data.trainId)
+        nextTab = 'dispatch'
     elseif action == 'sendAlert' then
         ok, msg = Railways.broadcastDispatchAlert(data.message, source)
         nextTab = 'dispatch'
@@ -385,6 +416,10 @@ end)
 RegisterCommand('railpanel', function(source, args)
     if source <= 0 then return end
     local tab = type(args) == 'table' and args[1] or nil
+    if tab == 'dispatch' and not Railways.isDispatcher(source) then
+        Railways.notify(source, 'Dispatcher clearance required.', 'error')
+        return
+    end
     sendPanel(source, tab)
 end, false)
 
@@ -403,9 +438,16 @@ RegisterCommand('railduty', function(source)
     Railways.notify(source, msg, ok and 'success' or 'error')
 end, false)
 
+RegisterCommand('railticket', function(source)
+    if source <= 0 then return end
+    local ok, msg = Railways.buyPassengerTicket(source)
+    Railways.notify(source, msg, ok and 'success' or 'error')
+end, false)
+
 RegisterCommand('railrefuel', function(source, args)
     if source <= 0 then return end
-    local units = type(args) == 'table' and tonumber(args[1]) or nil
+    local raw = type(args) == 'table' and args[1] or nil
+    local units = raw == 'full' and 'full' or tonumber(raw)
     local ok, msg = Railways.refuelTrainPaid(source, nil, units)
     Railways.notify(source, msg, ok and 'success' or 'error')
 end, false)
@@ -422,6 +464,12 @@ RegisterCommand('raildeliver', function(source)
     Railways.notify(source, msg, ok and 'success' or 'error')
 end, false)
 
+local function resolveLicenseCfg(which)
+    if which == 'dispatcher' then return Config.Licenses and Config.Licenses.Dispatcher end
+    if which == 'escort' then return Config.Licenses and Config.Licenses.Escort end
+    return Config.Licenses and Config.Licenses.Driver
+end
+
 RegisterCommand('railgrantlicence', function(source, args)
     if source > 0 and not Railways.isSupervisor(source) then
         Railways.notify(source, 'Supervisor or staff permission required.', 'error')
@@ -430,10 +478,10 @@ RegisterCommand('railgrantlicence', function(source, args)
     local target = tonumber(args and args[1])
     local which = tostring(args and args[2] or 'driver')
     if not target or not GetPlayer(target) then
-        if source > 0 then Railways.notify(source, 'Usage: /railgrantlicence <playerId> <driver|dispatcher>', 'info') end
+        if source > 0 then Railways.notify(source, 'Usage: /railgrantlicence <playerId> <driver|escort|dispatcher>', 'info') end
         return
     end
-    local licCfg = which == 'dispatcher' and (Config.Licenses and Config.Licenses.Dispatcher) or (Config.Licenses and Config.Licenses.Driver)
+    local licCfg = resolveLicenseCfg(which)
     if not licCfg then return end
     local ok, err = Railways.grantLicense(target, licCfg.id, source > 0 and Railways.nameOf(Railways.charId(source)) or 'console')
     if ok then
@@ -452,10 +500,10 @@ RegisterCommand('railrevokelicence', function(source, args)
     local target = tonumber(args and args[1])
     local which = tostring(args and args[2] or 'driver')
     if not target or not GetPlayer(target) then
-        if source > 0 then Railways.notify(source, 'Usage: /railrevokelicence <playerId> <driver|dispatcher>', 'info') end
+        if source > 0 then Railways.notify(source, 'Usage: /railrevokelicence <playerId> <driver|escort|dispatcher>', 'info') end
         return
     end
-    local licCfg = which == 'dispatcher' and (Config.Licenses and Config.Licenses.Dispatcher) or (Config.Licenses and Config.Licenses.Driver)
+    local licCfg = resolveLicenseCfg(which)
     if not licCfg then return end
     local ok, err = Railways.revokeLicense(target, licCfg.id, source > 0 and Railways.nameOf(Railways.charId(source)) or 'console')
     if ok then
@@ -484,7 +532,7 @@ exports('GetActiveContracts', function()
 end)
 
 exports('GetStations', function()
-    return Config.Stations or {}
+    return Railways.allStations()
 end)
 
 exports('GetRoutes', function()
@@ -503,7 +551,16 @@ exports('GetTrainCondition', function(trainId)
     return Railways.trainCondition[tonumber(trainId)] or 100.0
 end)
 
--- Asked by d8-rails (Config.DriveCheck) for the prompt at the train and at the cab door.
+exports('GetDriverStats', function(player)
+    return Railways.getStats(Railways.charId(player))
+end)
+
+exports('HasValidTicket', function(player)
+    local id = Railways.charId(player)
+    local t = id and Railways.tickets[id]
+    return t ~= nil and t.expiresAt ~= nil and t.expiresAt > os.time()
+end)
+
 exports('CanDriveTrain', function(player)
     local lic = Config.Licenses and Config.Licenses.Driver
     if not lic or not lic.requiredForDriving or Railways.hasLicense(player, lic.id) then return true end
@@ -511,8 +568,6 @@ exports('CanDriveTrain', function(player)
     return false, (lic.label or 'Train driver licence') .. ' needed (buy at a rail depot' .. key .. ')'
 end)
 
--- Asked by d8-rails (Config.OwnerCheck): may this player use a car that is not theirs? And whose it is, by the
--- character's name. nil: d8-rails decides (the owner, the friends they share with, staff).
 exports('CanUseRailCar', function(player, car, action)
     car = type(car) == 'table' and car or {}
     local unit = type(car.meta) == 'table' and Railways.fleet[tonumber(car.meta.orpFleetId)] or nil
@@ -540,6 +595,11 @@ end, false)
 
 exports('HasDriverLicense', function(player)
     local lic = Config.Licenses and Config.Licenses.Driver
+    return lic ~= nil and Railways.hasLicense(player, lic.id)
+end)
+
+exports('HasEscortLicense', function(player)
+    local lic = Config.Licenses and Config.Licenses.Escort
     return lic ~= nil and Railways.hasLicense(player, lic.id)
 end)
 
