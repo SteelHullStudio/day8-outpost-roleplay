@@ -1,6 +1,7 @@
 -- orp-phone client: the K key and the bridge between the phone page and the server.
 
 local isOpen = false
+local openOn = nil      -- the app the next opening starts on (orp-phone:show)
 
 local function closePhone()
     if not isOpen then return end
@@ -24,7 +25,8 @@ RegisterNetEvent('orp-phone:state', function(state, openNow)
     end
     if isOpen then
         -- the page closes on the same key as the game (while it has the keyboard, the game does not see the key)
-        SendNUIMessage({ action = openNow and 'open' or 'sync', state = state, key = Config.Key or 'K' })
+        SendNUIMessage({ action = openNow and 'open' or 'sync', state = state, key = Config.Key or 'K', app = openNow and openOn or nil })
+        if openNow then openOn = nil end
     end
 end)
 
@@ -59,4 +61,12 @@ AddEventHandler('onClientResourceStop', function(name)
         isOpen = false
         SetNuiFocus(false, false)
     end
+end)
+
+-- Another resource in this game opens the phone, on an app if it names one ('messages', 'contacts', 'bank', 'call' (911),
+-- 'feed', 'directory'): TriggerEvent('orp-phone:show', 'bank'). The server still decides whether the phone opens.
+AddEventHandler('orp-phone:show', function(app)
+    openOn = type(app) == 'string' and app:sub(1, 20) or nil
+    if isOpen then closePhone() end
+    TriggerServerEvent('orp-phone:open')
 end)

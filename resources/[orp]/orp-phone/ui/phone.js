@@ -483,6 +483,7 @@
         S = d.state || {};
         view = { app: null, peer: null, compose: false, service: view.service, prefill: null, prefillName: null };
         render();
+        if (d.app && APPS.some((x) => x.id === d.app)) open(d.app);
         wrap.style.display = 'flex';
       } catch (err) {
         console.error('orp-phone: could not draw the phone: ' + err);
