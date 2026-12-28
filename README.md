@@ -5,7 +5,7 @@ a bank account and a job, and the police, medics, mechanics, electricians and ra
 It is a set of Lua resources for [Day8](https://day8.steelhullstudio.nl), the free platform for modded 7 Days to Die
 servers, and it runs on a normal Day8 server next to the game as you know it.
 
-**Download:** [Nexus Mods](https://www.nexusmods.com/7daystodie/mods/3123) · [CurseForge](https://www.curseforge.com/sdtd/mods/outpost-roleplay) · [GitHub releases](https://github.com/SteelHullStudio/day8-outpost-roleplay/releases)
+**Download:** [Nexus Mods](https://www.nexusmods.com/7daystodie/mods/2717) · [CurseForge](https://www.curseforge.com/sdtd/mods/outpost-roleplay) · [GitHub releases](https://github.com/SteelHullStudio/day8-outpost-roleplay/releases)
 **More about it:** https://day8.steelhullstudio.nl/resources/r/1-outpost-roleplay-orp
 
 ## The screens
