@@ -435,6 +435,7 @@ AddEventHandler('onResourceStart', function(name)
         #missing == 0 and 'vehicle natives found' or ('waiting for Day8 vehicle natives (day8-core#43): ' .. table.concat(missing, ', '))))
 end)
 
+exports('OpenDealer', function(source) return dealerMenu(source) end)
 exports('BuyVehicle', buy)
 exports('SellVehicle', function(player, plate)
     local sync, r1, r2 = true, nil, nil
