@@ -60,7 +60,7 @@ function Electrician.createFault(spec)
         kind = spec.kind or 'substation_fuse',
         label = spec.label or tdef.label or 'Grid Fault',
         description = spec.description or tdef.description or 'Inspect and repair the electrical fault.',
-        district = spec.district or 'Navezgane',
+        district = spec.district or 'Citywide',
         targetId = spec.targetId,
         pos = { x = spec.pos.x, y = spec.pos.y, z = spec.pos.z },
         fromPos = spec.fromPos,

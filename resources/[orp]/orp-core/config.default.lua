@@ -119,7 +119,7 @@ Config = {
             [4] = { name = 'director', label = 'Railway Director', salary = 300, boss = true },
         } },
         electrician = { label = 'Electrician', society = true,
-            duty = { label = 'Navezgane Power Depot', point = { x = -1465, y = 82, z = 1790 },
+            duty = { label = 'Power Depot', point = { x = -1465, y = 82, z = 1790 },
                      shape = { type = 'box', min = { x = -1495, y = 70, z = 1760 }, max = { x = -1435, y = 105, z = 1820 } } },
             grades = {
             [0] = { name = 'apprentice', label = 'Apprentice', salary = 100 },

@@ -211,7 +211,7 @@
     let html = `<section class="card">
       <div class="card-head">
         <span class="card-title">Electrical Workshop</span>
-        <span class="row-sub">${pl.nearWorkshop ? 'At Workshop Bench' : 'Move to Navezgane Electrical Workshop to craft'}</span>
+        <span class="row-sub">${pl.nearWorkshop ? 'At Workshop Bench' : 'Move to the workshop bench to craft'}</span>
       </div>`;
     if (!recipes.length) {
       html += `<div class="empty">No workshop recipes configured.</div>`;

@@ -169,7 +169,7 @@ Config = {
         },
         {
             id = 'navezgane_grand',
-            label = 'Navezgane Grand Freight',
+            label = 'Grand Freight',
             kind = 'freight',
             stations = { 'perishton_freight', 'north_farm', 'diersville_yard', 'east_mine', 'coal_works', 'industrial_park' },
             basePay = 320,
@@ -191,7 +191,7 @@ Config = {
         },
         {
             id = 'grand_passenger',
-            label = 'Navezgane Express Limited',
+            label = 'Express Limited',
             kind = 'passenger',
             stations = { 'perishton_freight', 'diersville_yard', 'desert_junction', 'coal_works', 'industrial_park', 'perishton_freight' },
             basePay = 340,

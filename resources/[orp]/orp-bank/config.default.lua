@@ -6,7 +6,7 @@ Config = {
     -- Show the banks on the map and the compass (Day8Core 0.7.44+; ATMs are not shown)
     Blips = true,
     Locations = {
-        { id = 'navezgane_bank', label = 'Navezgane Bank', type = 'bank', point = { x = -1616, y = 82, z = 1822 },
+        { id = 'navezgane_bank', label = 'City Bank', type = 'bank', point = { x = -1616, y = 82, z = 1822 },
           shape = { type = 'box', min = { x = -1629, y = 70, z = 1810 }, max = { x = -1604, y = 100, z = 1835 } } },
         { id = 'atm_bob',  label = 'ATM at Trader Bob',  type = 'atm', shape = { type = 'sphere', center = { x = 971,   y = 66, z = -1536 }, radius = 20 } },
         { id = 'atm_hugh', label = 'ATM at Trader Hugh', type = 'atm', shape = { type = 'sphere', center = { x = -927,  y = 76, z = 1747 },  radius = 20 } },

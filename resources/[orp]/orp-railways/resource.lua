@@ -1,5 +1,5 @@
 name 'orp-railways'
-version '0.3.0'
+version '0.3.1'
 author 'Steel Hull Studio'
 description 'Full railway career on d8-rails: 11-vehicle fleet builder, specialized freight, passenger service, armed escort convoys, crew pay, career streaks, depots, licences and dispatcher console'
 game_version '3.5'

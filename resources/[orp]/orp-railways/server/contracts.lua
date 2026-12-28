@@ -303,7 +303,7 @@ function Railways.seedAutoContracts()
                 requiredWagon = cargo.requiredWagon,
                 units = cargo.units or 20,
                 pay = pay,
-                issuer = cargo.requiredWagon == 'armed' and 'Wasteland Security Convoy' or 'Navezgane Freight Exchange',
+                issuer = cargo.requiredWagon == 'armed' and 'Wasteland Security Convoy' or 'Freight Exchange',
             })
         end
     end

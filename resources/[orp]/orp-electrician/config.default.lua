@@ -53,7 +53,7 @@ Config = {
     -- Main municipal power plant (Navezgane default coordinates)
     PowerPlant = {
         id = 'navezgane_plant',
-        label = 'Navezgane Municipal Power Plant',
+        label = 'Municipal Power Plant',
         pos = { x = -1460, y = 82, z = 1785 },
         watts = 250000,
         storedWh = 1500000,
@@ -72,7 +72,7 @@ Config = {
     -- Electrical Workshop (workbench) and Citizen Parts / Service Counter
     Workshop = {
         id = 'elec_workshop',
-        label = 'Navezgane Electrical Workshop',
+        label = 'Electrical Workshop',
         pos = { x = -1472, y = 82, z = 1796 },
         radius = 3.5,
     },
@@ -100,7 +100,7 @@ Config = {
         {
             id = 'sub_east',
             label = 'Diersville Substation (Hospital)',
-            district = 'Diersville',
+            district = 'West End',
             pos = { x = 1135, y = 62, z = 680 },
             rating = 60000,
             tripDelay = 8,

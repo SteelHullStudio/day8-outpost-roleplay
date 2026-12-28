@@ -148,7 +148,7 @@ function Electrician.craftRecipe(source, recipeId, onDone)
         return done(false, 'Clock on duty as an electrician to use the workshop.')
     end
     if not Electrician.nearWorkshop(source) then
-        return done(false, 'Stand at the Navezgane Electrical Workshop bench to craft.')
+        return done(false, ('Stand at the %s bench to craft.'):format(Config.Workshop and Config.Workshop.label or 'Electrical Workshop'))
     end
     local recipe = findRecipe(recipeId)
     if not recipe then return done(false, 'unknown recipe') end

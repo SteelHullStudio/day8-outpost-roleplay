@@ -9,7 +9,7 @@ Config = {
     Blips = true,
     -- The dealer: carlot_02 in the south, near Trader Bob
     -- point: where to press E
-    Dealer = { id = 'vehicle_dealer', label = 'Navezgane Motors', point = { x = 913, y = 62, z = -1812 },
+    Dealer = { id = 'vehicle_dealer', label = 'City Motors', point = { x = 913, y = 62, z = -1812 },
         shape = { type = 'box', min = { x = 892, y = 50, z = -1833 }, max = { x = 934, y = 90, z = -1791 } } },
     -- What the dealer sells. item = the 7DTD placeable item (it drops at the buyer's feet; place it to
     -- drive). price is paid from the bank.
@@ -52,7 +52,7 @@ Config = {
     -- Pressing E anywhere in a garage (or the impound lot) opens a menu to store, take or get back a vehicle;
     -- give a garage point = { x, y, z } to show that prompt at one spot with a marker instead.
     Garages = {
-        { id = 'garage_dealer',   label = 'Garage at Navezgane Motors', shape = { type = 'sphere', center = { x = 913,  y = 62, z = -1812 }, radius = 30 } },
+        { id = 'garage_dealer',   label = 'Garage at City Motors', shape = { type = 'sphere', center = { x = 913,  y = 62, z = -1812 }, radius = 30 } },
         { id = 'garage_mechanic', label = 'Garage at the auto mechanic', shape = { type = 'sphere', center = { x = 1403, y = 76, z = 656 },  radius = 25 } },
     },
     GarageFee = 0,
