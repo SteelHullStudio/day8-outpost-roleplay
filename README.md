@@ -72,12 +72,13 @@ All 37 are in `resources/[orp]/`.
 | `orp-voice` | Day8 voice in town: job radios on duty, phone calls, whisper, normal or shout | [orp-voice/README.md](resources/%5Borp%5D/orp-voice/README.md) |
 
 ## Install it on your server
-You need a Day8 server. If you have none yet: on Linux `curl -fsSL https://day8.steelhullstudio.nl/downloads/server/install.sh | bash`,
+You need a Day8 server. If you have none yet: on Linux (Debian or Ubuntu) first
+`sudo apt install curl tar unzip python3 lib32gcc-s1`, then `curl -fsSL https://day8.steelhullstudio.nl/downloads/server/install.sh | bash`,
 on Windows (PowerShell) `irm https://day8.steelhullstudio.nl/downloads/server/install.ps1 | iex`, or the
 [hosting guide](https://day8.steelhullstudio.nl/host/) for Pterodactyl and by hand. Use the world Navezgane and the
 game mode `vanilla` (both are the default).
 
-1. Stop the server.
+1. Stop the server: `shutdown` in the server console (see step 5), or stop it in your host's panel.
 2. Unpack the ORP zip. Copy its `resources/[orp]` folder, with the brackets, into the server's `resources` folder, so you get
    `resources/[orp]/orp-core`, `resources/[orp]/orp-ui` and so on.
 3. Open `resources/resources.cfg` and add these lines at the end (leave out `orp-railways` without d8-rails):
@@ -129,8 +130,10 @@ game mode `vanilla` (both are the default).
    ```
    Put your own Steam id (17 digits, on your Steam profile page under Account details) in the last line. The game's own
    admins have these rights already.
-5. Start the server. Type `resources` in the server console: every ORP resource should say `started`. One that does
-   not, says why on the same line.
+5. Start the server (with the Linux installer: `~/day8-server/start.sh`). Type `resources` in the server console: every
+   ORP resource should say `started`; one that does not says why on the same line. The console is your host's console,
+   or on the server machine itself `telnet localhost 8081`. The server's log (`logs/latest.log` with the Linux
+   installer) has a line for every resource too.
 6. Players join with the [Day8 Launcher](https://day8.steelhullstudio.nl/launcher/) and see the character screen first.
 
 Each resource writes a `config.lua` next to its files on the first start. Change your server there (prices, jobs,
