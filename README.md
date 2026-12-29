@@ -4,7 +4,7 @@ The roleplay framework for [Day8](https://day8.steelhullstudio.nl), the platform
 - identity and characters, money, jobs, permissions;
 - its own HTML interface: HUD, inventory, phone.
 
-**More about it:** https://day8.steelhullstudio.nl/resources/r/1-outpost-roleplay-orp · **Download:** [Nexus Mods](https://www.nexusmods.com/7daystodie/mods/14633) or the [releases](https://github.com/SteelHullStudio/day8-outpost-roleplay/releases) here.
+**More about it:** https://day8.steelhullstudio.nl/resources/r/1-outpost-roleplay-orp · **Download:** [Nexus Mods](https://www.nexusmods.com/7daystodie/mods/2717) or the [releases](https://github.com/SteelHullStudio/day8-outpost-roleplay/releases) here.
 
 It runs on a normal Day8 server: the base is the vanilla game with every system on, and each ORP resource switches off only the vanilla system it replaces (orp-trader the vanilla traders), and turns it back on when it stops.
 
