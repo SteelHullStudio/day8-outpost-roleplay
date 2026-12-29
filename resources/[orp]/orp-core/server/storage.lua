@@ -34,3 +34,17 @@ exports('DbInsert', function(sql, params, cb) callDb('insert', sql, params, cb) 
 exports('DbUpdate', function(sql, params, cb) callDb('update', sql, params, cb) end)
 exports('DbExecute', function(sql, params, cb) callDb('execute', sql, params, cb) end)
 exports('DbTransaction', function(queries, cb) callDb('transaction', queries, cb) end)
+
+-- Tell the owner once, a few seconds after the start (d8-mysql may still be connecting), where ORP keeps its data.
+SetTimeout(8000, function()
+    if isReady() then
+        print('storage: Day8\'s own server storage, with a copy of the stashes in the database through d8-mysql')
+    elseif (function()
+        local meta = rawget(_G, 'GetResourceMetadata')
+        return meta and pcall(meta, 'd8-mysql', 'version') and meta('d8-mysql', 'version') ~= nil
+    end)() then
+        print('storage: Day8\'s own server storage. d8-mysql is installed but not connected to its database yet: stashes are not copied there until it is (see d8-mysql\'s own lines)')
+    else
+        print('storage: Day8\'s own server storage (no database needed; d8-mysql is optional and only keeps a copy of the stashes)')
+    end
+end)

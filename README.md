@@ -131,9 +131,10 @@ game mode `vanilla` (both are the default).
    Put your own Steam id (17 digits, on your Steam profile page under Account details) in the last line. The game's own
    admins have these rights already.
 5. Start the server (with the Linux installer: `~/day8-server/start.sh`). Type `resources` in the server console: every
-   ORP resource should say `started`; one that does not says why on the same line. The console is your host's console,
-   or on the server machine itself `telnet localhost 8081`. The server's log (`logs/latest.log` with the Linux
-   installer) has a line for every resource too.
+   ORP resource should say `running`, and the last line `0 with an error`; `orp-railways` says `stopped` and why when
+   d8-rails is not there. The console is your host's console, or on the server machine itself `telnet localhost 8081`.
+   The server's log (`logs/latest.log` with the Linux installer) has a line for every resource too, and a `storage:`
+   line that says where ORP keeps its data. Stop the server with `shutdown` in the console.
 6. Players join with the [Day8 Launcher](https://day8.steelhullstudio.nl/launcher/) and see the character screen first.
 
 Each resource writes a `config.lua` next to its files on the first start. Change your server there (prices, jobs,
@@ -145,7 +146,8 @@ places, texts), never in the code: an update of ORP keeps your `config.lua`.
 - **No database.** Day8 keeps characters, money, homes, stashes and records in the server's own storage, in the save
   folder, and keeps them through restarts. `sql/orp.sql` is only for owners who also run MariaDB or MySQL through
   [d8-mysql](https://github.com/SteelHullStudio/day8-mysql): ORP then keeps a copy of the stashes there. Without it
-  nothing is missing.
+  nothing is missing. With it: import `sql/orp.sql` into an empty database, set up d8-mysql as its own README says, and
+  put `ensure d8-mysql` above `ensure orp-core`; the `storage:` line in the log then says that the stashes are copied.
 - Players: the game on Steam and the Day8 Launcher.
 
 ## Places in the world
